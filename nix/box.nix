@@ -1,7 +1,12 @@
 # Agent Box。Claude Code を動かす。持つ認証情報は、仮の値だけ。
 #
 # EC2 の起動時の情報 (user data) の形は、agentbox/box_setup.py を参照。
-{ lib, pkgs, ... }:
+{
+  lib,
+  pkgs,
+  claudeCode,
+  ...
+}:
 
 let
   agentbox = pkgs.callPackage ./package.nix { };
@@ -15,13 +20,11 @@ let
     "--regid=users"
     "--init-groups"
     "--"
-    "${pkgs.claude-code}/bin/claude"
+    "${claudeCode}/bin/claude"
   ];
 in
 {
   imports = [ ./common.nix ];
-
-  nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "claude-code" ];
 
   users.users.${agentUser} = {
     isNormalUser = true;
@@ -37,8 +40,8 @@ in
 
   environment.systemPackages = with pkgs; [
     agentbox
+    claudeCode
     awscli2
-    claude-code
     git
   ];
 

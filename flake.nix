@@ -1,18 +1,33 @@
 {
   description = "Agent Box: エージェントを動かすための、権限を絞った隔離環境";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+
+    # Claude Code の新しい版を、公式の配布物から入れる。版は flake.lock で固定される。
+    claude-code = {
+      url = "github:sadjow/claude-code-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      claude-code,
+    }:
     let
-      # EC2 は arm64 (Graviton) を使う。
-      system = "aarch64-linux";
+      # EC2 は x86_64 を使う。イメージの作成に、仮想マシンを速く動かせるビルド環境が要るため。
+      system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       mkSystem =
         module:
         nixpkgs.lib.nixosSystem {
           inherit system;
+          specialArgs = {
+            claudeCode = claude-code.packages.${system}.claude-code;
+          };
           modules = [ module ];
         };
     in
