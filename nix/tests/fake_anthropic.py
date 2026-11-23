@@ -3,6 +3,8 @@
 
 - 認証情報が期待した値のときだけ、決まった答えを返します。違えば 401 を返します。
 - 受け取ったリクエストの、パスと認証の結果を記録します。認証情報の値は記録しません。
+- 最後の指示に SLOW:<秒数> と書いてあると、その秒数だけ待ってから答えます。
+  作業の途中でエージェントが落ちた場合のテストに使います。
 
 使い方:
   fake_anthropic.py --port 443 --token REAL --log requests.jsonl [--cert c.pem --key k.pem]
@@ -10,10 +12,27 @@
 
 import argparse
 import json
+import re
 import ssl
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ANSWER = "HELLO-FROM-FAKE"
+RECOVERY_MARK = "Notice from Agent Box"
+
+
+def last_user_text(request: dict) -> str:
+    """会話の最後にある、利用者の発言の文章。"""
+    for message in reversed(request.get("messages") or []):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        return " ".join(
+            block.get("text", "") for block in content or [] if isinstance(block, dict)
+        )
+    return ""
 
 
 def sse(event: dict) -> bytes:
@@ -45,14 +64,27 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b""
         path = self.path.split("?")[0]
         authorized = self.headers.get("authorization") == f"Bearer {self.token}"
-        self._record(method=self.command, path=path, authorized=authorized)
 
         if path != "/v1/messages" or self.command != "POST":
+            self._record(method=self.command, path=path, authorized=authorized)
             return self._json(404, {"type": "error", "error": {"type": "not_found_error", "message": "not found"}})
-        if not authorized:
-            return self._json(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid bearer token"}})
 
         request = json.loads(raw or b"{}")
+        text = last_user_text(request)
+        slow = re.search(r"SLOW:(\d+)", text)
+        delay = int(slow.group(1)) if slow else 0
+        self._record(
+            method=self.command,
+            path=path,
+            authorized=authorized,
+            messages=len(request.get("messages") or []),
+            recovery=RECOVERY_MARK in text,
+            delay=delay,
+        )
+        if not authorized:
+            return self._json(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid bearer token"}})
+        time.sleep(delay)
+
         model = request.get("model", "claude-test")
         message = {
             "id": "msg_test",
