@@ -1,0 +1,385 @@
+-------------------------- MODULE AgentBoxSession --------------------------
+(***************************************************************************)
+(* Agent Box の、1つのセッションの状態管理のモデル。                       *)
+(*                                                                         *)
+(* 登場するもの                                                            *)
+(*   利用者      : 指示を送る。                                            *)
+(*   管理        : 受信箱 inQ を先頭から1件ずつ処理する。指示を指示の      *)
+(*                 待ち行列 sQ に入れ、必要なら EC2 を作成、起動する。     *)
+(*   見回り      : 定期的に、必要なら EC2 を作成、起動する。               *)
+(*   EC2         : none / pending / running / stopping / stopped。         *)
+(*   エージェント: sQ から指示を受け取り、ディスク上の記録簿 journal に    *)
+(*                 書いてから処理する。自分の状態を pub に知らせる。       *)
+(*                 待機のまま決めた時間が過ぎたら、自分で停止する。        *)
+(*                                                                         *)
+(* 役割の分担                                                              *)
+(*   眠るのはエージェント自身。起こすのは管理と見回り。                    *)
+(*                                                                         *)
+(* モデルに含めた故障                                                      *)
+(*   - 管理の処理が、どの段階でも異常終了する (同じ件を最初からやり直す)。 *)
+(*   - やり直しにより、同じ指示が sQ に重複して入る。待ち行列による        *)
+(*     重複の排除は、効く場合と効かない場合の両方を含める。                *)
+(*   - EC2 が、稼働中に突然止まる (外からの強制的な停止を含む)。           *)
+(*   - 管理と見回りが読んだ状態が、使う時点で古い。                        *)
+(*                                                                         *)
+(* 真偽値の定数は、機構をわざと壊した版を作るためのもの。                  *)
+(* TickInQueue 以外をすべて TRUE にしたものが、提案する機構。              *)
+(* TickInQueue は、TRUE でも FALSE でも性質が成り立つ。                    *)
+(***************************************************************************)
+EXTENDS Naturals, Sequences, FiniteSets
+
+CONSTANTS
+  Events,          \* 指示の識別子の集合
+  NoEvent,         \* 「指示なし」を表す値
+  MaxCtlCrash,     \* 管理の異常終了の回数の上限
+  MaxFail,         \* EC2 の突然の停止の回数の上限
+  IdemStamp,       \* TRUE: 記録済みの指示は、送信と記録をやり直さない
+  JournalFirst,    \* TRUE: 記録簿に書いてから、待ち行列から消す
+  AgentDedup,      \* TRUE: 記録簿にある指示は、もう一度処理しない
+  PubBeforeSleep,  \* TRUE: 最新の状態を知らせてから眠る
+  TickInQueue      \* TRUE: 見回りも管理の受信箱を通す / FALSE: 並行して動く
+
+VARIABLES
+  posted,      \* 受け付けた指示の集合
+  inQ,         \* 管理の受信箱 (先頭から順に処理)
+  ctlPc,       \* 管理の処理の段階
+  ctlView,     \* 管理が読んだ EC2 とエージェントの状態 (古くなりうる)
+  ctlCrashes,
+  lastSent,    \* 管理が記録した、最後に送った指示の通し番号
+  lastSentId,  \* 管理が記録した、最後に送った指示の識別子
+  sQ,          \* 指示の待ち行列
+  sent,        \* sQ に一度でも入れた指示の集合 (重複の排除の表現に使う)
+  ec2,
+  fails,
+  agPc,        \* エージェントの中継の処理の段階 (メモリー上)
+  agMsg,       \* 中継の処理が手に持っている指示 (メモリー上)
+  finished,    \* Claude が処理を終え、まだ記録簿に書いていない指示 (メモリー上)
+  sawEmpty,    \* 起動後、待ち行列が空であることを確かめたか (メモリー上)
+  journal,     \* 記録簿 (ディスク上): none / recv / done
+  recvSeq,     \* 記録簿に書いた指示の通し番号の最大値 (ディスク上)
+  idleExp,     \* 待機のまま決めた時間が過ぎたか
+  pub,         \* エージェントが知らせた自分の状態
+  doneCount,   \* 指示ごとの、処理を終えた回数 (検証用)
+  tkPc,        \* 見回りの処理の段階 (TickInQueue = FALSE のときだけ使う)
+  tkView
+
+vars == << posted, inQ, ctlPc, ctlView, ctlCrashes, lastSent, lastSentId, sQ,
+           sent, ec2, fails, agPc, agMsg, finished, sawEmpty, journal, recvSeq, idleExp,
+           pub, doneCount, tkPc, tkView >>
+
+ctlVars == << ctlPc, ctlView, ctlCrashes, lastSent, lastSentId >>
+agVolatile == << agPc, agMsg, finished, sawEmpty >>
+agDurable == << journal, recvSeq >>
+tkVars == << tkPc, tkView >>
+
+NoMsg == [id |-> NoEvent, seq |-> 0]
+Max(a, b) == IF a >= b THEN a ELSE b
+NoStatus == [recv |-> 0, busy |-> FALSE]
+
+Busy == \E e \in Events : journal[e] = "recv"
+Snapshot == [recv |-> recvSeq, busy |-> Busy]
+
+Init ==
+  /\ posted = {}
+  /\ inQ = << >>
+  /\ ctlPc = "idle"
+  /\ ctlView = [ec2 |-> "none", pub |-> NoStatus]
+  /\ ctlCrashes = 0
+  /\ lastSent = 0
+  /\ lastSentId = NoEvent
+  /\ sQ = << >>
+  /\ sent = {}
+  /\ ec2 = "none"
+  /\ fails = 0
+  /\ agPc = "idle"
+  /\ agMsg = NoMsg
+  /\ finished = {}
+  /\ sawEmpty = FALSE
+  /\ journal = [e \in Events |-> "none"]
+  /\ recvSeq = 0
+  /\ idleExp = FALSE
+  /\ pub = NoStatus
+  /\ doneCount = [e \in Events |-> 0]
+  /\ tkPc = "idle"
+  /\ tkView = [ec2 |-> "none", pub |-> NoStatus, ls |-> 0]
+
+-----------------------------------------------------------------------------
+(* 利用者 *)
+
+Post(e) ==
+  /\ e \notin posted
+  /\ posted' = posted \cup {e}
+  /\ inQ' = Append(inQ, [type |-> "inst", id |-> e])
+  /\ UNCHANGED << sent, ctlVars, sQ, ec2, fails, agVolatile, agDurable, idleExp,
+                  pub, doneCount, tkVars >>
+
+-----------------------------------------------------------------------------
+(* 起こす規則。v は読んだ時点の状態、ls は最後に送った通し番号。           *)
+(* まだ受け取られていない指示があるか、やりかけの作業があれば、起こす。    *)
+(* EC2 の操作は、実際の状態が合わなければ何も起こさない。                  *)
+
+Wake(v, ls) ==
+  LET pend == ls > v.pub.recv
+  IN  IF v.ec2 = "none" /\ pend /\ ec2 = "none"
+        THEN ec2' = "pending"
+      ELSE IF v.ec2 = "stopped" /\ (pend \/ v.pub.busy) /\ ec2 = "stopped"
+        THEN ec2' = "pending"
+      ELSE UNCHANGED ec2
+
+-----------------------------------------------------------------------------
+(* 管理: 受信箱の先頭の1件を、送信、記録、読み取り、実行の順に処理する。   *)
+(* 途中で異常終了すると、同じ件を最初からやり直す。                        *)
+
+CtlBegin ==
+  /\ ctlPc = "idle"
+  /\ inQ # << >>
+  /\ ctlPc' = IF Head(inQ).type = "inst" THEN "send" ELSE "read"
+  /\ UNCHANGED << sent, posted, inQ, ctlView, ctlCrashes, lastSent, lastSentId, sQ,
+                  ec2, fails, agVolatile, agDurable, idleExp, pub, doneCount,
+                  tkVars >>
+
+CtlSend ==
+  /\ ctlPc = "send"
+  /\ LET e == Head(inQ).id
+     IN  IF IdemStamp /\ lastSentId = e
+           THEN /\ ctlPc' = "read"
+                /\ UNCHANGED << sQ, sent >>
+           ELSE /\ \/ sQ' = Append(sQ, [id |-> e, seq |-> lastSent + 1])
+                   \/ (e \in sent /\ UNCHANGED sQ)
+                /\ sent' = sent \cup {e}
+                /\ ctlPc' = "stamp"
+  /\ UNCHANGED << posted, inQ, ctlView, ctlCrashes, lastSent, lastSentId, ec2,
+                  fails, agVolatile, agDurable, idleExp, pub, doneCount, tkVars >>
+
+CtlStamp ==
+  /\ ctlPc = "stamp"
+  /\ lastSent' = lastSent + 1
+  /\ lastSentId' = Head(inQ).id
+  /\ ctlPc' = "read"
+  /\ UNCHANGED << sent, posted, inQ, ctlView, ctlCrashes, sQ, ec2, fails, agVolatile,
+                  agDurable, idleExp, pub, doneCount, tkVars >>
+
+CtlRead ==
+  /\ ctlPc = "read"
+  /\ ctlView' = [ec2 |-> ec2, pub |-> pub]
+  /\ ctlPc' = "act"
+  /\ UNCHANGED << sent, posted, inQ, ctlCrashes, lastSent, lastSentId, sQ, ec2, fails,
+                  agVolatile, agDurable, idleExp, pub, doneCount, tkVars >>
+
+CtlAct ==
+  /\ ctlPc = "act"
+  /\ Wake(ctlView, lastSent)
+  /\ inQ' = Tail(inQ)
+  /\ ctlPc' = "idle"
+  /\ UNCHANGED << sent, posted, ctlView, ctlCrashes, lastSent, lastSentId, sQ, fails,
+                  agVolatile, agDurable, idleExp, pub, doneCount, tkVars >>
+
+CtlCrash ==
+  /\ ctlPc # "idle"
+  /\ ctlCrashes < MaxCtlCrash
+  /\ ctlPc' = "idle"
+  /\ ctlCrashes' = ctlCrashes + 1
+  /\ UNCHANGED << sent, posted, inQ, ctlView, lastSent, lastSentId, sQ, ec2, fails,
+                  agVolatile, agDurable, idleExp, pub, doneCount, tkVars >>
+
+-----------------------------------------------------------------------------
+(* 見回り。TickInQueue = TRUE では、管理の受信箱に見回りの件を入れる。     *)
+(* FALSE では、管理と並行して、読み取りと実行を行う。                      *)
+
+TickPost ==
+  /\ TickInQueue
+  /\ \A i \in 1..Len(inQ) : inQ[i].type # "tick"
+  /\ inQ' = Append(inQ, [type |-> "tick", id |-> NoEvent])
+  /\ UNCHANGED << sent, posted, ctlVars, sQ, ec2, fails, agVolatile, agDurable,
+                  idleExp, pub, doneCount, tkVars >>
+
+TkRead ==
+  /\ ~TickInQueue
+  /\ tkPc = "idle"
+  /\ tkView' = [ec2 |-> ec2, pub |-> pub, ls |-> lastSent]
+  /\ tkPc' = "act"
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, ec2, fails, agVolatile, agDurable,
+                  idleExp, pub, doneCount >>
+
+TkAct ==
+  /\ ~TickInQueue
+  /\ tkPc = "act"
+  /\ Wake(tkView, tkView.ls)
+  /\ tkPc' = "idle"
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, fails, agVolatile, agDurable,
+                  idleExp, pub, doneCount, tkView >>
+
+-----------------------------------------------------------------------------
+(* EC2 *)
+
+Ec2Up ==
+  /\ ec2 = "pending"
+  /\ ec2' = "running"
+  /\ idleExp' = FALSE
+  /\ sawEmpty' = FALSE
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, fails, agPc, agMsg, finished,
+                  agDurable, pub, doneCount, tkVars >>
+
+Ec2Down ==
+  /\ ec2 = "stopping"
+  /\ ec2' = "stopped"
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, fails, agVolatile, agDurable,
+                  idleExp, pub, doneCount, tkVars >>
+
+(* 突然の停止。メモリー上の内容は失われ、ディスク上の内容は残る。 *)
+Ec2Fail ==
+  /\ ec2 = "running"
+  /\ fails < MaxFail
+  /\ ec2' = "stopped"
+  /\ fails' = fails + 1
+  /\ agPc' = "idle"
+  /\ agMsg' = NoMsg
+  /\ finished' = {}
+  /\ sawEmpty' = FALSE
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, agDurable, idleExp, pub, doneCount,
+                  tkVars >>
+
+-----------------------------------------------------------------------------
+(* エージェント。EC2 が running の間だけ動く。 *)
+
+AgRecv ==
+  /\ ec2 = "running"
+  /\ agPc = "idle"
+  /\ sQ # << >>
+  /\ agMsg' = Head(sQ)
+  /\ agPc' = IF JournalFirst THEN "journal" ELSE "delete"
+  /\ sawEmpty' = FALSE
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, ec2, fails, finished, agDurable,
+                  idleExp, pub, doneCount, tkVars >>
+
+AgJournal ==
+  /\ ec2 = "running"
+  /\ agPc = "journal"
+  /\ LET fresh == (journal[agMsg.id] = "none") \/ ~AgentDedup
+     IN  /\ journal' = IF fresh THEN [journal EXCEPT ![agMsg.id] = "recv"] ELSE journal
+         /\ idleExp' = IF fresh THEN FALSE ELSE idleExp
+  /\ recvSeq' = Max(recvSeq, agMsg.seq)
+  /\ agPc' = IF JournalFirst THEN "delete" ELSE "idle"
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, ec2, fails, agMsg, finished, sawEmpty,
+                  pub, doneCount, tkVars >>
+
+AgDelete ==
+  /\ ec2 = "running"
+  /\ agPc = "delete"
+  /\ sQ' = Tail(sQ)
+  /\ agPc' = IF JournalFirst THEN "idle" ELSE "journal"
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, ec2, fails, agMsg, finished, sawEmpty,
+                  agDurable, idleExp, pub, doneCount, tkVars >>
+
+ClaudeFinish(e) ==
+  /\ ec2 = "running"
+  /\ journal[e] = "recv"
+  /\ e \notin finished
+  /\ doneCount[e] < 3
+  /\ finished' = finished \cup {e}
+  /\ doneCount' = [doneCount EXCEPT ![e] = @ + 1]
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, ec2, fails, agPc, agMsg, sawEmpty,
+                  agDurable, idleExp, pub, tkVars >>
+
+AgMarkDone(e) ==
+  /\ ec2 = "running"
+  /\ e \in finished
+  /\ journal' = [journal EXCEPT ![e] = "done"]
+  /\ finished' = finished \ {e}
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, ec2, fails, agPc, agMsg, sawEmpty,
+                  recvSeq, idleExp, pub, doneCount, tkVars >>
+
+IdleTimeout ==
+  /\ ec2 = "running"
+  /\ ~idleExp
+  /\ ~Busy
+  /\ idleExp' = TRUE
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, ec2, fails, agVolatile, agDurable,
+                  pub, doneCount, tkVars >>
+
+AgPublish ==
+  /\ ec2 = "running"
+  /\ pub # Snapshot
+  /\ pub' = Snapshot
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, ec2, fails, agVolatile, agDurable,
+                  idleExp, doneCount, tkVars >>
+
+(* 受け取りを試みて、待ち行列が空であることを確かめる。 *)
+AgPollEmpty ==
+  /\ ec2 = "running"
+  /\ agPc = "idle"
+  /\ sQ = << >>
+  /\ ~sawEmpty
+  /\ sawEmpty' = TRUE
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, ec2, fails, agPc, agMsg, finished,
+                  agDurable, idleExp, pub, doneCount, tkVars >>
+
+(* 眠る。待ち行列が空であることを確かめた後で、指示を手に持っておらず、    *)
+(* やりかけの作業もないときに、受け取りをやめて、自分で停止する。          *)
+(* 確かめた後に届いた指示は待ち行列に残り、管理か見回りが起こす。          *)
+AgSleep ==
+  /\ ec2 = "running"
+  /\ idleExp
+  /\ sawEmpty
+  /\ agPc = "idle"
+  /\ ~Busy
+  /\ finished = {}
+  /\ PubBeforeSleep => (pub = Snapshot)
+  /\ ec2' = "stopping"
+  /\ UNCHANGED << sent, posted, inQ, ctlVars, sQ, fails, agVolatile, agDurable,
+                  idleExp, pub, doneCount, tkVars >>
+
+-----------------------------------------------------------------------------
+
+Next ==
+  \/ \E e \in Events : Post(e)
+  \/ CtlBegin \/ CtlSend \/ CtlStamp \/ CtlRead \/ CtlAct \/ CtlCrash
+  \/ TickPost \/ TkRead \/ TkAct
+  \/ Ec2Up \/ Ec2Down \/ Ec2Fail
+  \/ AgRecv \/ AgJournal \/ AgDelete
+  \/ \E e \in Events : ClaudeFinish(e)
+  \/ \E e \in Events : AgMarkDone(e)
+  \/ AgPollEmpty \/ IdleTimeout \/ AgPublish \/ AgSleep
+
+(* 公平性: 故障と利用者の投稿を除き、実行できる処理はいずれ実行される。 *)
+Fairness ==
+  /\ WF_vars(CtlBegin) /\ WF_vars(CtlSend) /\ WF_vars(CtlStamp)
+  /\ WF_vars(CtlRead) /\ WF_vars(CtlAct)
+  /\ WF_vars(TickPost) /\ WF_vars(TkRead) /\ WF_vars(TkAct)
+  /\ WF_vars(Ec2Up) /\ WF_vars(Ec2Down)
+  /\ WF_vars(AgRecv) /\ WF_vars(AgJournal) /\ WF_vars(AgDelete)
+  /\ WF_vars(\E e \in Events : ClaudeFinish(e))
+  /\ WF_vars(\E e \in Events : AgMarkDone(e))
+  /\ WF_vars(IdleTimeout)
+  /\ WF_vars(AgPublish)
+  /\ WF_vars(AgPollEmpty)
+  /\ WF_vars(AgSleep)
+
+Spec == Init /\ [][Next]_vars /\ Fairness
+
+-----------------------------------------------------------------------------
+(* 確かめる性質 *)
+
+InInQ(e) == \E i \in 1..Len(inQ) : inQ[i].type = "inst" /\ inQ[i].id = e
+InSQ(e)  == \E i \in 1..Len(sQ) : sQ[i].id = e
+
+(* 安全性1: 受け付けた指示は、失われない。                                 *)
+(* 受信箱、指示の待ち行列、中継の処理の手元、記録簿のどこかに必ずある。    *)
+NoLoss ==
+  \A e \in posted :
+    InInQ(e) \/ InSQ(e) \/ (agPc # "idle" /\ agMsg.id = e) \/ journal[e] # "none"
+
+(* 安全性2: やりかけの作業があるまま、自分から眠らない。 *)
+SafeSleep == (ec2 = "stopping") => (~Busy /\ finished = {} /\ agPc = "idle")
+
+(* 安全性3: 指示の重複した配送では、処理が繰り返されない。                 *)
+(* 処理が繰り返されうるのは、EC2 が突然止まった場合だけ。                  *)
+AtMostOnce == \A e \in Events : doneCount[e] <= 1 + fails
+
+(* 活性1: 受け付けた指示は、いずれ必ず処理を終える。 *)
+EventuallyDone == \A e \in Events : (e \in posted) ~> (journal[e] = "done")
+
+(* 活性2: いずれ停止し、そのまま停止し続ける。 *)
+EventuallySleeps == <>[](ec2 \in {"none", "stopped"})
+
+=============================================================================

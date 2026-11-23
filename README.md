@@ -16,6 +16,7 @@
 | 場所 | 内容 |
 |---|---|
 | `agentbox/` | セッションの状態管理。判断の部分は、AWS に直接触りません |
+| `model/` | セッションの状態管理のモデル (TLA+) と、検査の結果 |
 | `proxy/` | プロキシ。宛先の制限と、認証情報の差し替えを行う mitmproxy のアドオン |
 | `nix/`、`flake.nix` | プロキシと Agent Box の NixOS の設定。マシンイメージを作る。`nix/tests/` は仮想マシンでのテスト |
 | `infra/` | OpenTofu の設定。手順は `infra/README.md` |

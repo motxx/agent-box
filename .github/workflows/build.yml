@@ -33,6 +33,28 @@ jobs:
       - run: pip install boto3 "moto[sqs,dynamodb,ec2]"
       - run: python -m unittest -v
 
+  model:
+    name: 状態管理のモデルの検査
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TLA_TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+      TLA_TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: TLA+ の道具を取得する
+        run: |
+          curl -fsSL -o tla2tools.jar "$TLA_TOOLS_URL"
+          echo "$TLA_TOOLS_SHA256  tla2tools.jar" | sha256sum --check
+      - name: モデルを検査する
+        working-directory: model
+        run: |
+          java -cp ../tla2tools.jar tlc2.TLC -config proposed.cfg -workers auto AgentBoxSession.tla | tee tlc.out
+          grep -q "Model checking completed. No error has been found." tlc.out
+          grep -q "380426 distinct states found" tlc.out
+
   nixos:
     name: NixOS (${{ matrix.target }})
     runs-on: ubuntu-24.04
