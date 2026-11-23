@@ -22,58 +22,23 @@ Agent Box は、次の3つで、その被害を抑えます。
 
 ## 全体の構成
 
-```mermaid
-flowchart TB
-  user(["利用者<br/>手元のコマンド。将来は Slack"])
-  anthropic(["Anthropic API"])
-
-  subgraph agent["エージェント専用の AWS アカウント"]
-    inbox[["管理の受信箱<br/>SQS FIFO"]]
-    patrol["見回り<br/>Lambda、1分ごと"]
-    control["管理<br/>Lambda"]
-    record[("管理の記録<br/>DynamoDB")]
-    queue[["指示の待ち行列<br/>SQS FIFO、セッション別"]]
-    outbox[["答えの待ち行列<br/>SQS FIFO"]]
-    params[("Parameter Store<br/>本物のトークン")]
-
-    subgraph vpc["VPC"]
-      subgraph private["外への経路がない区画"]
-        box["Agent Box<br/>EC2、NixOS<br/>Claude Code、仮の値のみ"]
-      end
-      subgraph public["外に出られる区画"]
-        proxy["プロキシ<br/>EC2、NixOS<br/>宛先の制限と差し替え"]
-      end
-    end
-  end
-
-  user -- "① 指示" --> inbox
-  patrol -- 見回りの件 --> inbox
-  inbox -- "②" --> control
-  control -- "③ 番号を記録" --> record
-  control -- "③ 番号を付けて送る" --> queue
-  control -. "④ 作成、起動" .-> box
-  queue -- "⑤ 指示" --> box
-  box -- "⑥ すべての通信" --> proxy
-  params -- 本物の値 --> proxy
-  proxy -- "⑦ 本物の値に差し替え" --> anthropic
-  box -- "⑧ 答え" --> outbox
-  outbox -- "⑧ 答え" --> user
-```
+![Agent Box の構成。利用者の指示が、管理の受信箱、管理、指示の待ち行列を経て Agent Box に届く。Agent Box の通信は、すべてプロキシを通る](docs/agent-box-architecture.svg)
 
 | 番号 | 流れ |
 |---|---|
-| ① | 利用者が、管理の受信箱に指示を入れる |
-| ② | 管理が、受信箱の件を1件ずつ処理する。失敗したら、同じ件を最初からやり直す |
-| ③ | 指示に通し番号を付けて、セッションの待ち行列に入れる。その後に、番号を記録する |
-| ④ | 受け取られていない指示があれば、Agent Box を作成または起動する。管理は停止しない |
-| ⑤ | Agent Box が指示を受け取り、Claude Code に渡す |
-| ⑥ | Agent Box から出る通信は、すべてプロキシを通る |
-| ⑦ | プロキシが、仮の値を本物の値に差し替えて、許可した宛先に送る |
-| ⑧ | 答えを、答えの待ち行列に入れる。利用者が受け取る |
+| 1 | 利用者が、管理の受信箱に指示を入れる。受信箱は、セッションごとに順番を保つ |
+| 2 | 管理が、受信箱の件を1件ずつ処理する。失敗したら、同じ件を最初からやり直す |
+| 3 | 指示に通し番号を付けて、セッションの待ち行列に入れる。その後に、最後に送った番号を記録する |
+| 4 | 受け取られていない指示があるか、やりかけの作業があれば、Agent Box を作成または起動する。管理は停止しない |
+| 5 | Agent Box が指示を受け取る。記録簿に書いてから、待ち行列から消す。Claude Code に渡す |
+| 6 | Agent Box から出る通信は、すべてプロキシを通る。Agent Box の区画には、外への経路がない |
+| 7 | プロキシが、仮の値を、Parameter Store から読んだ本物の値に差し替えて、許可した宛先に送る |
+| 8 | 答えを、答えの待ち行列に入れる。利用者が受け取る |
+| 9 | 待機時間が過ぎ、待ち行列が空で、やりかけがなければ、Agent Box が自分を停止する |
 
 見回りは、起こし忘れを防ぎます。1分ごとに、起こす必要があるかを管理に確かめさせます。
 
-AWS の構成図は、[docs/agent-box-architecture.drawio](docs/agent-box-architecture.drawio) にあります。[draw.io](https://app.diagrams.net/) で開けます。
+図の元のファイルは [docs/agent-box-architecture.drawio](docs/agent-box-architecture.drawio) です。[draw.io](https://app.diagrams.net/) で編集できます。編集して push すると、GitHub Actions が画像を作り直します。
 
 ## 隔離の仕組み
 
@@ -253,7 +218,7 @@ unset AGENTBOX_REAL_TOKEN
 | `model/` | 状態管理のモデル (TLA+) |
 | `tests/` | 状態管理のテスト |
 | `verify/` | 手元で動かす検証 |
-| `docs/` | 構成図 |
+| `docs/` | 構成図。`.drawio` が元のファイルで、`.svg` は GitHub Actions が書き出す |
 
 ## 状況
 
