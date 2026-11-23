@@ -57,6 +57,9 @@ def render_env(config: dict, session: str, run_dir: str) -> dict[str, str]:
         # 仮の値。プロキシが、本物の値に差し替える。
         "CLAUDE_CODE_OAUTH_TOKEN": PLACEHOLDER,
         "DISABLE_AUTOUPDATER": "1",
+        # 利用状況とエラーの報告は送らない。送信先は、プロキシでも拒否している。
+        "DISABLE_TELEMETRY": "1",
+        "DISABLE_ERROR_REPORTING": "1",
     }
 
 

@@ -6,7 +6,7 @@
 #   bash scripts/upload-image.sh box
 #
 # 必要なもの:
-#   - Nix と、Linux (aarch64) 用のビルド環境
+#   - Nix と、Linux (x86_64) 用のビルド環境。仮想マシンを動かせること (KVM)
 #   - AWS CLI と jq。AWS の認証情報と、リージョン (AWS_REGION) の設定
 #
 # 取り込みには coldsnap を使います。ディスクのイメージを、EBS のスナップショットとして
@@ -18,7 +18,7 @@ case "$kind" in proxy | box) ;; *) echo "proxy か box を指定してくださ�
 
 cd "$(dirname "$0")/.."
 link="result-$kind"
-nix build ".#packages.aarch64-linux.$kind-image" --out-link "$link"
+nix build ".#packages.x86_64-linux.$kind-image" --out-link "$link"
 
 info="$link/nix-support/image-info.json"
 file=""
@@ -44,7 +44,7 @@ echo "スナップショット: $snapshot" >&2
 
 ami=$(aws ec2 register-image \
   --name "agentbox-$kind-$(date +%Y%m%d-%H%M%S)" \
-  --architecture arm64 \
+  --architecture x86_64 \
   --virtualization-type hvm \
   --ena-support \
   --boot-mode "$boot_mode" \

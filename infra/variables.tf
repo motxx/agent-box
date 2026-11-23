@@ -33,12 +33,12 @@ variable "vpc_cidr" {
 
 variable "proxy_instance_type" {
   type    = string
-  default = "t4g.small"
+  default = "t3.small"
 }
 
 variable "box_instance_type" {
   type    = string
-  default = "t4g.medium"
+  default = "t3.medium"
 }
 
 variable "box_volume_gb" {

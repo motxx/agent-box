@@ -35,7 +35,7 @@ jobs:
 
   nixos:
     name: NixOS (${{ matrix.target }})
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -51,13 +51,13 @@ jobs:
       - name: システムのビルド
         env:
           TARGET: ${{ matrix.target }}
-        run: nix build ".#checks.aarch64-linux.$TARGET" --print-build-logs
+        run: nix build ".#checks.x86_64-linux.$TARGET" --print-build-logs
 
   image:
     name: マシンイメージ (${{ matrix.target }})
     if: github.event_name == 'workflow_dispatch' && inputs.images
     needs: nixos
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -74,6 +74,6 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          nix build ".#packages.aarch64-linux.$TARGET-image" --print-build-logs
+          nix build ".#packages.x86_64-linux.$TARGET-image" --print-build-logs
           ls -lL result/ result/nix-support/ || true
           cat result/nix-support/image-info.json || true

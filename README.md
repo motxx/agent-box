@@ -18,6 +18,8 @@
 | `agentbox/` | セッションの状態管理。判断の部分は、AWS に直接触りません |
 | `proxy/` | プロキシ。宛先の制限と、認証情報の差し替えを行う mitmproxy のアドオン |
 | `nix/`、`flake.nix` | プロキシと Agent Box の NixOS の設定。マシンイメージを作る |
+| `infra/` | OpenTofu の設定。手順は `infra/README.md` |
+| `scripts/` | マシンイメージを作って AWS に取り込むスクリプト |
 | `tests/` | 状態管理のテスト。メモリー上の代用品を使い、故障を起こしながら確かめます |
 | `verify/runner/` | Claude Code を動かす部分を、本物の Claude Code で確かめる検証 |
 | `verify/proxy/` | プロキシを、1回の応答で確かめる検証 |
@@ -37,12 +39,14 @@ python3 -m unittest
 
 ## マシンイメージ
 
-EC2 は arm64 を使います。イメージを作るには、Nix と、Linux (aarch64) 用のビルド環境が必要です。
+EC2 は x86_64 を使います。イメージは、GitHub Actions でビルドします (`.github/workflows/build.yml`)。
+
+手元で作る場合は、Nix と、Linux (x86_64) 用のビルド環境が必要です。イメージの作成は、ビルドの中で仮想マシンを動かすため、KVM が使える環境が要ります。
 
 ```sh
-nix flake check --no-build                              # 設定の評価だけを行う
-nix build .#packages.aarch64-linux.proxy-image          # プロキシのイメージ
-nix build .#packages.aarch64-linux.box-image            # Agent Box のイメージ
+nix flake check --no-build --all-systems               # 設定の評価だけを行う
+nix build .#packages.x86_64-linux.proxy-image          # プロキシのイメージ
+nix build .#packages.x86_64-linux.box-image            # Agent Box のイメージ
 ```
 
 ## 検証の実行
