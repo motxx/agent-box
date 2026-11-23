@@ -17,7 +17,7 @@
 |---|---|
 | `agentbox/` | セッションの状態管理。判断の部分は、AWS に直接触りません |
 | `proxy/` | プロキシ。宛先の制限と、認証情報の差し替えを行う mitmproxy のアドオン |
-| `nix/`、`flake.nix` | プロキシと Agent Box の NixOS の設定。マシンイメージを作る |
+| `nix/`、`flake.nix` | プロキシと Agent Box の NixOS の設定。マシンイメージを作る。`nix/tests/` は仮想マシンでのテスト |
 | `infra/` | OpenTofu の設定。手順は `infra/README.md` |
 | `scripts/` | マシンイメージを作って AWS に取り込むスクリプト |
 | `tests/` | 状態管理のテスト。メモリー上の代用品を使い、故障を起こしながら確かめます |
@@ -36,6 +36,19 @@ python3 -m unittest
 ```
 
 でたらめな順番と故障で動かすテストの回数は、`AGENTBOX_SYSTEM_RUNS` で変えられます。既定は 3000 回です。
+
+## 仮想マシンでの通しのテスト
+
+プロキシと Agent Box を、本番と同じ設定のまま仮想マシンで動かし、指示から答えまでを通しで確かめます。
+AWS と Anthropic の API は代用品を使います。Claude Code は本物を動かします。GitHub Actions で、push のたびに動きます。
+
+```sh
+nix build .#checks.x86_64-linux.e2e --print-build-logs
+```
+
+確かめること: 証明書の配布、認証情報の差し替え、宛先の制限、指示から答えまでの流れ、Claude Code を権限のない利用者で動かすこと、使わないときの停止。
+
+確かめられないこと: 権限の絞り込み、AWS のネットワークの設定、EC2 の停止と起動、取り込んだイメージの起動。これらは、実際の AWS で確かめます。
 
 ## マシンイメージ
 
