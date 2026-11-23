@@ -1,0 +1,283 @@
+# プロキシと Agent Box を仮想マシンで動かし、指示から答えまでを通しで確かめる。
+#
+# AWS と Anthropic の API は、代用品を使う。
+#   - aws       : AWS の代用品 (moto)。本物と同じホスト名と TLS で待ち受ける。
+#   - anthropic : Anthropic の API の代用品。本物のトークンが届いたときだけ答える。
+#   - proxy     : 本番と同じ設定のプロキシ。
+#   - box       : 本番と同じ設定の Agent Box。Claude Code は本物を動かす。
+#
+# 確かめられないこと: 権限の絞り込み、AWS のネットワークの設定、EC2 の停止と起動、
+# 取り込んだイメージの起動。これらは、実際の AWS で確かめる。
+{ pkgs, claudeCode }:
+
+let
+  region = "us-east-1";
+  account = "123456789012"; # moto の既定の値
+  realToken = "real-token-for-test";
+  placeholder = "agent-box-placeholder";
+  session = "t1";
+
+  awsHosts = map (service: "${service}.${region}.amazonaws.com") [
+    "dynamodb"
+    "ec2"
+    "sqs"
+    "ssm"
+    "sts"
+  ];
+  sqsUrl = name: "https://sqs.${region}.amazonaws.com/${account}/${name}";
+  tokenParameter = "/agentbox/anthropic-token";
+  caParameter = "/agentbox/proxy-ca";
+  queuePrefix = "agentbox-s";
+
+  agentbox = pkgs.callPackage ../package.nix { };
+  opsPython = pkgs.python3.withPackages (ps: [ agentbox ]);
+  motoPython = pkgs.python3.withPackages (ps: [ ps.moto ] ++ ps.moto.optional-dependencies.server);
+
+  # テスト用の認証局と、代用品のサーバー証明書。
+  certs =
+    pkgs.runCommand "agentbox-test-certs"
+      {
+        nativeBuildInputs = [ pkgs.openssl ];
+      }
+      ''
+        mkdir -p $out
+        openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+          -subj "/CN=agentbox test CA" -keyout $out/ca.key -out $out/ca.pem
+
+        issue() {
+          local name=$1 san=$2
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=$name" \
+            -keyout $out/$name.key -out $name.csr
+          printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$san" > $name.ext
+          openssl x509 -req -in $name.csr -CA $out/ca.pem -CAkey $out/ca.key \
+            -CAcreateserial -days 3650 -extfile $name.ext -out $out/$name.pem
+        }
+        issue aws "DNS:*.${region}.amazonaws.com,DNS:sts.amazonaws.com"
+        issue anthropic "DNS:api.anthropic.com"
+      '';
+
+  # 通常の認証局に、テスト用の認証局を足した束。
+  caBundle = pkgs.runCommand "agentbox-test-ca-bundle" { } ''
+    cat ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${certs}/ca.pem > $out
+  '';
+
+  # EC2 のインスタンス情報の窓口の代用品を、仮想マシンの中に置く。
+  imds = userData: {
+    environment.etc."fake-imds/user-data".text = builtins.toJSON userData;
+    systemd.services.fake-imds = {
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" ];
+      serviceConfig = {
+        ExecStartPre = "${pkgs.iproute2}/bin/ip addr replace 169.254.169.254/32 dev lo";
+        ExecStart = "${pkgs.python3}/bin/python3 ${./fake_imds.py}";
+        Restart = "always";
+      };
+    };
+  };
+
+  awsEnv = "AWS_CA_BUNDLE=${caBundle} AWS_DEFAULT_REGION=${region} AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=testing";
+  opsEnv = "${awsEnv} AGENTBOX_INBOX_URL=${sqsUrl "agentbox-inbox.fifo"} AGENTBOX_OUTBOX_URL=${sqsUrl "agentbox-outbox.fifo"} AGENTBOX_SESSIONS_TABLE=agentbox-sessions AGENTBOX_QUEUE_PREFIX=${queuePrefix}";
+in
+{
+  name = "agentbox-e2e";
+
+  node.specialArgs = { inherit claudeCode; };
+
+  nodes = {
+    aws =
+      { pkgs, ... }:
+      {
+        networking.firewall.allowedTCPPorts = [ 443 ];
+        networking.extraHosts = "127.0.0.1 ${builtins.concatStringsSep " " awsHosts}";
+        environment.systemPackages = [
+          pkgs.awscli2
+          agentbox
+        ];
+        systemd.services.moto = {
+          wantedBy = [ "multi-user.target" ];
+          after = [ "network.target" ];
+          serviceConfig.ExecStart = "${motoPython}/bin/python -m moto.server -H 0.0.0.0 -p 443 -c ${certs}/aws.pem -k ${certs}/aws.key";
+        };
+      };
+
+    anthropic =
+      { pkgs, ... }:
+      {
+        networking.firewall.allowedTCPPorts = [ 443 ];
+        systemd.services.fake-anthropic = {
+          wantedBy = [ "multi-user.target" ];
+          after = [ "network.target" ];
+          serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${./fake_anthropic.py} --port 443 --token ${realToken} --log /var/log/fake-anthropic.jsonl --cert ${certs}/anthropic.pem --key ${certs}/anthropic.key";
+        };
+      };
+
+    proxy =
+      { nodes, ... }:
+      {
+        imports = [
+          ../proxy.nix
+          (imds {
+            inherit region;
+            token_parameter = tokenParameter;
+            ca_parameter = caParameter;
+          })
+        ];
+        # 本物のホスト名を、代用品に向ける。
+        networking.extraHosts = ''
+          ${nodes.aws.networking.primaryIPAddress} ${builtins.concatStringsSep " " awsHosts}
+          ${nodes.anthropic.networking.primaryIPAddress} api.anthropic.com
+        '';
+        systemd.services.agentbox-proxy = {
+          after = [ "fake-imds.service" ];
+          wants = [ "fake-imds.service" ];
+          environment = {
+            AWS_CA_BUNDLE = "${caBundle}";
+            # 代用品の証明書を、テスト用の認証局で検証する。検証は無効にしない。
+            AGENTBOX_MITMDUMP_EXTRA_ARGS = "--set ssl_verify_upstream_trusted_ca=${certs}/ca.pem";
+          };
+        };
+      };
+
+    box =
+      { lib, ... }:
+      {
+        imports = [
+          ../box.nix
+          (imds {
+            inherit region;
+            proxy_url = "http://proxy:8080";
+            queue_prefix = queuePrefix;
+            outbox_url = sqsUrl "agentbox-outbox.fifo";
+            ca_parameter = caParameter;
+          })
+        ];
+        virtualisation.memorySize = 3072;
+        virtualisation.cores = 2;
+
+        # テストの中で、準備が整ってから手動で起動する。
+        systemd.services.agentbox-setup = {
+          wantedBy = lib.mkForce [ ];
+          after = [ "fake-imds.service" ];
+          environment = {
+            AWS_CA_BUNDLE = "${caBundle}";
+            AGENTBOX_SYSTEM_CAS = "${caBundle}";
+          };
+        };
+        systemd.services.agentbox-agent = {
+          wantedBy = lib.mkForce [ ];
+          environment.AGENTBOX_IDLE_SECONDS = lib.mkForce "30";
+        };
+      };
+  };
+
+  testScript = ''
+    AWS = "${awsEnv} "
+    OPS = "${opsEnv} "
+    SESSION = "${session}"
+
+    def aws_cli(command):
+        return aws.succeed(AWS + "aws " + command).strip()
+
+    def instance_field(instance, query):
+        return aws_cli(
+            f"ec2 describe-instances --instance-ids {instance} --query \"{query}\" --output text"
+        )
+
+    with subtest("代用品を起動する"):
+        aws.start()
+        anthropic.start()
+        aws.wait_for_unit("moto.service")
+        aws.wait_for_open_port(443)
+        anthropic.wait_for_unit("fake-anthropic.service")
+        anthropic.wait_for_open_port(443)
+
+    with subtest("土台にあたるものを、代用品の中に作る"):
+        aws_cli("ssm put-parameter --name ${tokenParameter} --type SecureString --value ${realToken}")
+        aws_cli("ssm put-parameter --name ${caParameter} --type String --value pending")
+        aws_cli(
+            "dynamodb create-table --table-name agentbox-sessions --billing-mode PAY_PER_REQUEST"
+            " --attribute-definitions AttributeName=session,AttributeType=S"
+            " --key-schema AttributeName=session,KeyType=HASH"
+        )
+        aws_cli("sqs create-queue --queue-name agentbox-inbox.fifo --attributes FifoQueue=true")
+        aws_cli("sqs create-queue --queue-name agentbox-outbox.fifo --attributes FifoQueue=true")
+        image = aws_cli("ec2 describe-images --query \"Images[0].ImageId\" --output text")
+        template = aws_cli(
+            "ec2 create-launch-template --launch-template-name agentbox"
+            f" --launch-template-data ImageId={image},InstanceType=t3.medium"
+            " --query LaunchTemplate.LaunchTemplateId --output text"
+        )
+
+    with subtest("プロキシが起動し、証明書の公開部分を置く"):
+        proxy.start()
+        proxy.wait_for_unit("agentbox-proxy.service")
+        proxy.wait_for_open_port(8080)
+        aws.wait_until_succeeds(
+            AWS + "aws ssm get-parameter --name ${caParameter} --query Parameter.Value --output text"
+            " | grep -q \"BEGIN CERTIFICATE\"",
+            timeout=120,
+        )
+
+    with subtest("指示を入れると、管理が Agent Box を作る"):
+        aws.succeed(OPS + f"agentbox send -s {SESSION} \"Say hello\"")
+        print(aws.succeed(
+            OPS + f"AGENTBOX_LAUNCH_TEMPLATE_ID={template} ${opsPython}/bin/python3 ${./control_once.py}"
+        ))
+        instance = aws_cli(
+            f"ec2 describe-instances --filters Name=tag:agentbox:session,Values={SESSION}"
+            " --query \"Reservations[0].Instances[0].InstanceId\" --output text"
+        )
+        assert instance.startswith("i-"), instance
+        assert instance_field(instance, "Reservations[0].Instances[0].State.Name") == "running"
+
+    with subtest("Agent Box が起動し、答えが届く"):
+        box.start()
+        box.wait_for_unit("fake-imds.service")
+        box.succeed(
+            "mkdir -p /run/fake-imds"
+            f" && echo -n {instance} > /run/fake-imds/instance-id"
+            f" && echo -n {SESSION} > /run/fake-imds/session"
+        )
+        box.succeed("systemctl start agentbox-agent.service")
+        answer = aws.wait_until_succeeds(OPS + "timeout 40 agentbox watch --once", timeout=300)
+        print(answer)
+        assert f"--- {SESSION} #1" in answer, answer
+        assert "HELLO-FROM-FAKE" in answer, answer
+        assert "(error)" not in answer, answer
+
+    with subtest("本物のトークンは、プロキシの先にだけ届く"):
+        requests = anthropic.succeed("cat /var/log/fake-anthropic.jsonl")
+        print(requests)
+        assert "\"path\": \"/v1/messages\", \"authorized\": true" in requests
+        assert "\"path\": \"/v1/messages\", \"authorized\": false" not in requests
+        box.succeed("grep -q ${placeholder} /run/agentbox/env")
+        box.fail("grep -rqs ${realToken} /run/agentbox /home/agent /var/lib/agentbox /etc/fake-imds")
+
+    with subtest("許可していない宛先は、拒否される"):
+        code = box.succeed(
+            "curl -s -o /dev/null -w \"%{http_connect}\" -x http://proxy:8080 https://example.com || true"
+        ).strip()
+        assert code == "403", code
+
+    with subtest("Claude Code は、権限のない利用者で動く"):
+        box.succeed("pgrep -u agent -f claude")
+        box.succeed("test -s /var/lib/agentbox/journal.jsonl")
+        box.fail("su -s /bin/sh agent -c \"cat /var/lib/agentbox/journal.jsonl\"")
+
+    with subtest("使わないときは、状態を知らせてから自分で停止する"):
+        aws.wait_until_succeeds(
+            AWS + f"aws ec2 describe-instances --instance-ids {instance}"
+            " --query \"Reservations[0].Instances[0].State.Name\" --output text | grep -qx stopped",
+            timeout=180,
+        )
+        tags = instance_field(
+            instance,
+            "Reservations[0].Instances[0].Tags[?starts_with(Key, 'agentbox:')].[Key,Value]",
+        )
+        print(tags)
+        assert "agentbox:recv\t1" in tags, tags
+        assert "agentbox:busy\tfalse" in tags, tags
+        box.wait_until_fails("systemctl is-active agentbox-agent.service", timeout=60)
+        box.fail("systemctl is-failed agentbox-agent.service")
+  '';
+}
