@@ -246,10 +246,10 @@ in
         assert "(error)" not in answer, answer
 
     with subtest("本物のトークンは、プロキシの先にだけ届く"):
-        log = anthropic.succeed("cat /var/log/fake-anthropic.jsonl")
-        print(log)
-        assert "\"path\": \"/v1/messages\", \"authorized\": true" in log
-        assert "\"path\": \"/v1/messages\", \"authorized\": false" not in log
+        requests = anthropic.succeed("cat /var/log/fake-anthropic.jsonl")
+        print(requests)
+        assert "\"path\": \"/v1/messages\", \"authorized\": true" in requests
+        assert "\"path\": \"/v1/messages\", \"authorized\": false" not in requests
         box.succeed("grep -q ${placeholder} /run/agentbox/env")
         box.fail("grep -rqs ${realToken} /run/agentbox /home/agent /var/lib/agentbox /etc/fake-imds")
 
