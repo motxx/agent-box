@@ -55,7 +55,8 @@ let
       --set confdir="$STATE_DIRECTORY/mitm" \
       -s ${addon} \
       --set agentbox_rules="$RUNTIME_DIRECTORY/rules.json" \
-      --set agentbox_log="$STATE_DIRECTORY/flows.jsonl"
+      --set agentbox_log="$STATE_DIRECTORY/flows.jsonl" \
+      ''${AGENTBOX_MITMDUMP_EXTRA_ARGS:-}
   '';
 
   # プロキシの証明書 (公開してよい部分) を、Agent Box が読める場所に置く。

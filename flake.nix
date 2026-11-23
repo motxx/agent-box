@@ -28,7 +28,10 @@
           specialArgs = {
             claudeCode = claude-code.packages.${system}.claude-code;
           };
-          modules = [ module ];
+          modules = [
+            module
+            ./nix/ec2.nix
+          ];
         };
     in
     {
@@ -47,6 +50,13 @@
       checks.${system} = {
         box = self.nixosConfigurations.box.config.system.build.toplevel;
         proxy = self.nixosConfigurations.proxy.config.system.build.toplevel;
+        # プロキシと Agent Box を仮想マシンで動かし、指示から答えまでを通しで確かめる。
+        e2e = pkgs.testers.runNixOSTest (
+          import ./nix/tests/e2e.nix {
+            inherit pkgs;
+            claudeCode = claude-code.packages.${system}.claude-code;
+          }
+        );
       };
     };
 }

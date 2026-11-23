@@ -1,7 +1,7 @@
 # セッションの状態管理 (agentbox/) のパッケージ。
 { lib, python3Packages }:
 
-python3Packages.buildPythonApplication {
+python3Packages.buildPythonPackage {
   pname = "agentbox";
   version = "0.0.1";
   pyproject = true;
