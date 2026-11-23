@@ -1,0 +1,69 @@
+"""手元から指示を入れ、答えを受け取るコマンド。
+
+  python3 -m agentbox.cli send "指示の文章"              新しいセッションを始める
+  python3 -m agentbox.cli send -s <セッション> "指示"    既存のセッションに指示する
+  python3 -m agentbox.cli watch                          答えを待って表示する
+
+環境変数:
+  AGENTBOX_INBOX_URL   管理の受信箱
+  AGENTBOX_OUTBOX_URL  答えの待ち行列
+"""
+
+import argparse
+import json
+import os
+import sys
+import uuid
+
+import boto3
+
+from .aws import check_session, encode_inbox_event
+from .ports import EventKind, InboxEvent
+
+
+def send(session: str | None, text: str) -> str:
+    session = check_session(session or uuid.uuid4().hex[:12])
+    event_id = str(uuid.uuid4())
+    boto3.client("sqs").send_message(
+        QueueUrl=os.environ["AGENTBOX_INBOX_URL"],
+        MessageBody=encode_inbox_event(InboxEvent(EventKind.INSTRUCTION, session, event_id, text)),
+        MessageGroupId=session,
+        MessageDeduplicationId=event_id,
+    )
+    return session
+
+
+def watch(once: bool) -> None:
+    sqs = boto3.client("sqs")
+    url = os.environ["AGENTBOX_OUTBOX_URL"]
+    while True:
+        response = sqs.receive_message(QueueUrl=url, MaxNumberOfMessages=10, WaitTimeSeconds=20)
+        for message in response.get("Messages", []):
+            item = json.loads(message["Body"])
+            mark = " (error)" if item.get("is_error") else ""
+            print(f"--- {item['session']} #{','.join(map(str, item['seqs']))}{mark}")
+            print(item["answer"], flush=True)
+            sqs.delete_message(QueueUrl=url, ReceiptHandle=message["ReceiptHandle"])
+            if once:
+                return
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="agentbox")
+    commands = parser.add_subparsers(dest="command", required=True)
+    send_parser = commands.add_parser("send")
+    send_parser.add_argument("-s", "--session")
+    send_parser.add_argument("text")
+    watch_parser = commands.add_parser("watch")
+    watch_parser.add_argument("--once", action="store_true")
+    options = parser.parse_args(argv)
+
+    if options.command == "send":
+        print(send(options.session, options.text))
+    else:
+        watch(options.once)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

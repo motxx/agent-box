@@ -1,0 +1,24 @@
+# 検証の記録
+verify/*/out/
+*.jsonl
+
+# 認証情報を置きがちなファイル
+.env
+.env.*
+*.pem
+*.key
+
+# OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.example.tfvars
+
+# その他
+.direnv/
+result
+result-*
+infra/.build/
+__pycache__/
+.DS_Store

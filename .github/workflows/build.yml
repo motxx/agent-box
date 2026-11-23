@@ -1,0 +1,79 @@
+# テストと、NixOS の設定のビルドを行います。AWS には触れません。
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      images:
+        description: マシンイメージも作る (所要時間の計測用。AWS には取り込まない)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 状態管理のテスト
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install boto3 "moto[sqs,dynamodb,ec2]"
+      - run: python -m unittest -v
+
+  nixos:
+    name: NixOS (${{ matrix.target }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [proxy, box]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - name: 設定の評価
+        run: nix flake check --no-build
+      - name: システムのビルド
+        env:
+          TARGET: ${{ matrix.target }}
+        run: nix build ".#checks.aarch64-linux.$TARGET" --print-build-logs
+
+  image:
+    name: マシンイメージ (${{ matrix.target }})
+    if: github.event_name == 'workflow_dispatch' && inputs.images
+    needs: nixos
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [proxy, box]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - name: 仮想マシンを動かせるかの確認
+        run: ls -l /dev/kvm || echo "/dev/kvm がありません"
+      - name: イメージのビルド
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          nix build ".#packages.aarch64-linux.$TARGET-image" --print-build-logs
+          ls -lL result/ result/nix-support/ || true
+          cat result/nix-support/image-info.json || true

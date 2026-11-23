@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentbox"
+version = "0.0.1"
+description = "Session state management for Agent Box"
+requires-python = ">=3.11"
+dependencies = ["boto3"]
+
+[project.scripts]
+agentbox = "agentbox.cli:main"
+agentbox-agent = "agentbox.agent_main:main"
+agentbox-box-setup = "agentbox.box_setup:main"
+
+[tool.setuptools]
+packages = ["agentbox"]

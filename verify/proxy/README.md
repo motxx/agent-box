@@ -1,0 +1,58 @@
+# Agent Box プロキシ方式の検証
+
+仮の値だけを持たせた Claude Code が、認証情報を差し替えるプロキシ経由で応答を返すかを、手元のマシンで確認します。
+
+## 必要なもの
+
+- `mitmdump`（mitmproxy に含まれるコマンド。通信を復号して書き換えるプロキシ）
+- `claude`（Claude Code）
+- `python3`
+- Claude のサブスクリプション
+
+## 手順
+
+1. 普段使っているシェルで、長期トークンを発行します。ブラウザーで承認すると、端末にトークンが表示されます。
+
+   ```bash
+   claude setup-token
+   ```
+
+2. トークンを環境変数に設定します。次のコマンドは入力した文字を画面に表示せず、シェルの履歴にも残しません。実行後にトークンを貼り付けて Enter を押します。
+
+   ```bash
+   read -rs AGENTBOX_REAL_TOKEN && export AGENTBOX_REAL_TOKEN
+   ```
+
+3. このディレクトリで検証を実行します。
+
+   ```bash
+   ./verify.sh
+   ```
+
+4. 終わったら、環境変数を消します。
+
+   ```bash
+   unset AGENTBOX_REAL_TOKEN
+   ```
+
+## 結果の読み方
+
+最後に表示される「判定」を見ます。
+
+- **成立**：仮の値を差し替えた `/v1/messages` のリクエストに、状態コード 200 の応答が返りました。プロキシ方式は動作します。
+- **不成立**：「宛先が返したエラー文」に、拒否された理由が表示されます。
+
+「リクエスト」の一覧で、`/v1/messages` の行が `authorization=placeholder` かつ「差し替えあり」になっていることも確認します。この表示は、Claude Code が仮の値だけを送り、プロキシが本物の値に置き換えたことを示します。
+
+## ファイル
+
+| ファイル | 役割 |
+|---|---|
+| `verify.sh` | プロキシと Claude Code を起動し、結果を表示します |
+| `../../proxy/agentbox_proxy.py` | mitmproxy に読み込ませる処理。宛先の制限、認証情報の差し替え、記録を行います |
+| `../../proxy/rules.example.json` | 許可する宛先と、差し替えの規則 |
+| `summarize.py` | 記録ファイルを要約し、成立したかを判定します |
+
+## 規則を変える
+
+`proxy/rules.example.json` を複製して編集し、環境変数 `AGENTBOX_RULES` にそのパスを設定して `./verify.sh` を実行します。項目の意味は `proxy/agentbox_proxy.py` の先頭に書いてあります。
