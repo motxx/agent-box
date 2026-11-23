@@ -1,7 +1,7 @@
 # AWS の構成図 (docs/*.drawio) を、画像に書き出します。
 #
-# 書き出した画像は、実行結果の Artifacts から取得できます。
-# README に載せる画像 (docs/*.svg) は、これを確かめてからコミットします。
+# 書き出した画像 (docs/*.svg) は、同じブランチにコミットします。README は、この画像を表示します。
+# 構成図を直すときは、.drawio だけを編集します。画像は、このワークフローが作り直します。
 name: diagram
 
 on:
@@ -14,18 +14,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: diagram-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   export:
     name: 構成図の書き出し
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: write # 書き出した画像をコミットする
     env:
       DRAWIO_URL: https://github.com/jgraph/drawio-desktop/releases/download/v29.6.1/drawio-amd64-29.6.1.deb
       DRAWIO_SHA256: 617fdeb94bc418068101e560ba55767d208c0f422f5dcdd8cfd2a85f54409f8a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: draw.io と、日本語の書体を入れる
         run: |
           curl -fsSL -o /tmp/drawio.deb "$DRAWIO_URL"
@@ -34,15 +38,18 @@ jobs:
           sudo apt-get install -y /tmp/drawio.deb xvfb fonts-noto-cjk
       - name: 書き出す
         run: |
-          mkdir -p out
           for file in docs/*.drawio; do
-            name=$(basename "$file" .drawio)
-            xvfb-run -a drawio -x -f svg --svg-theme light -b 20 -o "out/$name.svg" "$file"
-            xvfb-run -a drawio -x -f png -s 1.5 -b 20 -o "out/$name.png" "$file"
+            xvfb-run -a drawio -x -f svg --svg-theme light -b 20 -o "${file%.drawio}.svg" "$file"
           done
-          ls -la out
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: diagrams
-          path: out/
-          if-no-files-found: error
+          ls -la docs
+      - name: 変わっていれば、コミットする
+        run: |
+          git add docs/*.svg
+          if git diff --cached --quiet; then
+            echo "変更はありません"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update exported diagrams"
+          git push
