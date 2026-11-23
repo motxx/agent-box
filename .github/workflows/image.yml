@@ -1,0 +1,46 @@
+# マシンイメージを作り、AWS に取り込みます。手動で実行します。
+#
+# 事前に、リポジトリの変数 (Settings > Secrets and variables > Actions > Variables) に
+# 次の2つを設定します。値は infra/github-oidc を適用すると得られます。
+#   AWS_ROLE_ARN  取り込み用のロール
+#   AWS_REGION    取り込むリージョン
+name: image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: 取り込み (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # AWS に入るための、短期のトークンを受け取る
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [proxy, box]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: イメージの作成と取り込み
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          ami=$(bash scripts/upload-image.sh "$TARGET")
+          echo "$TARGET: \`$ami\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "$TARGET: $ami"

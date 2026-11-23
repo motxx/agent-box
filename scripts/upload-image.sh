@@ -5,6 +5,8 @@
 #   bash scripts/upload-image.sh proxy
 #   bash scripts/upload-image.sh box
 #
+# ふだんは、GitHub Actions から実行します (.github/workflows/image.yml)。
+#
 # 必要なもの:
 #   - Nix と、Linux (x86_64) 用のビルド環境。仮想マシンを動かせること (KVM)
 #   - AWS CLI と jq。AWS の認証情報と、リージョン (AWS_REGION) の設定
@@ -36,10 +38,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 raw="$work/image.raw"
 echo "ディスクのイメージを変換しています: $file" >&2
-nix shell nixpkgs#qemu -c qemu-img convert -O raw "$file" "$raw"
+nix shell --inputs-from . nixpkgs#qemu-utils -c qemu-img convert -O raw "$file" "$raw"
 
 echo "スナップショットとして書き込んでいます。数分かかります" >&2
-snapshot=$(nix run nixpkgs#coldsnap -- upload --wait "$raw")
+snapshot=$(nix shell --inputs-from . nixpkgs#coldsnap -c coldsnap upload --wait "$raw")
 echo "スナップショット: $snapshot" >&2
 
 ami=$(aws ec2 register-image \

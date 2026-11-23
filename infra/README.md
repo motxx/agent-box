@@ -24,28 +24,44 @@ OpenTofu で、土台を作ります。セッションごとのEC2は、管理�
    unset TOKEN
    ```
 
-2. マシンイメージを作り、取り込みます。表示された識別子を控えます。
+2. GitHub Actions が AWS に入るためのロールを作ります。最初の1回だけ行います。
 
    ```sh
-   bash scripts/upload-image.sh proxy
-   bash scripts/upload-image.sh box
+   cd infra/github-oidc
+   cp example.tfvars local.auto.tfvars   # リージョンと、リポジトリの名前を書く
+   tofu init
+   tofu apply
+   tofu output -raw role_arn
+   cd ../..
    ```
 
-3. `example.tfvars` を複製して、リージョンとイメージの識別子を書きます。
+   GitHub のリポジトリの Settings > Secrets and variables > Actions > Variables に、次の2つを登録します。
+
+   | 名前 | 値 |
+   |---|---|
+   | `AWS_ROLE_ARN` | 上で表示された値 |
+   | `AWS_REGION` | リージョン |
+
+   アカウントに GitHub 用の OIDC プロバイダーがすでにある場合は、`create_oidc_provider = false` を書き足します。
+
+3. マシンイメージを作り、取り込みます。GitHub の Actions で「image」を手動で実行します。
+   終わると、実行結果の Summary に、プロキシと Agent Box のイメージの識別子 (`ami-...`) が表示されます。
+
+4. `example.tfvars` を複製して、リージョンとイメージの識別子を書きます。
 
    ```sh
    cd infra
    cp example.tfvars local.auto.tfvars
    ```
 
-4. 適用します。
+5. 適用します。
 
    ```sh
    tofu init
    tofu apply
    ```
 
-5. 手元のコマンドで、指示を入れます。
+6. 手元のコマンドで、指示を入れます。
 
    ```sh
    eval "$(tofu output -raw cli_env)"
