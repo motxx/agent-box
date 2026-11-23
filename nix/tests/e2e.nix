@@ -165,12 +165,14 @@ in
         };
         systemd.services.agentbox-agent = {
           wantedBy = lib.mkForce [ ];
-          environment.AGENTBOX_IDLE_SECONDS = lib.mkForce "30";
+          environment.AGENTBOX_IDLE_SECONDS = lib.mkForce "45";
         };
       };
   };
 
   testScript = ''
+    import json
+
     AWS = "${awsEnv} "
     OPS = "${opsEnv} "
     SESSION = "${session}"
@@ -181,6 +183,41 @@ in
     def instance_field(instance, query):
         return aws_cli(
             f"ec2 describe-instances --instance-ids {instance} --query \"{query}\" --output text"
+        )
+
+    def message_requests():
+        """API の代用品が受け取った、応答の生成のリクエスト。"""
+        lines = anthropic.succeed("cat /var/log/fake-anthropic.jsonl").splitlines()
+        return [r for r in map(json.loads, lines) if r["path"] == "/v1/messages"]
+
+    def run_control():
+        """受信箱の件を、管理の関数に渡す。"""
+        return aws.succeed(
+            OPS + f"AGENTBOX_LAUNCH_TEMPLATE_ID={template} ${opsPython}/bin/python3 ${./control_once.py}"
+        )
+
+    def start_agent():
+        """EC2 の起動にあたる操作。インスタンスの情報を置き、中継を起動する。"""
+        box.wait_for_unit("fake-imds.service")
+        box.succeed(
+            "mkdir -p /run/fake-imds"
+            f" && echo -n {instance} > /run/fake-imds/instance-id"
+            f" && echo -n {SESSION} > /run/fake-imds/session"
+        )
+        box.succeed("systemctl start agentbox-agent.service")
+
+    def wait_for_answer(seq):
+        answer = aws.wait_until_succeeds(OPS + "timeout 40 agentbox watch --once", timeout=300)
+        print(answer)
+        assert f"--- {SESSION} #{seq}" in answer, answer
+        assert "HELLO-FROM-FAKE" in answer, answer
+        assert "(error)" not in answer, answer
+
+    def wait_for_state(state):
+        aws.wait_until_succeeds(
+            AWS + f"aws ec2 describe-instances --instance-ids {instance}"
+            f" --query \"Reservations[0].Instances[0].State.Name\" --output text | grep -qx {state}",
+            timeout=180,
         )
 
     with subtest("代用品を起動する"):
@@ -220,9 +257,7 @@ in
 
     with subtest("指示を入れると、管理が Agent Box を作る"):
         aws.succeed(OPS + f"agentbox send -s {SESSION} \"Say hello\"")
-        print(aws.succeed(
-            OPS + f"AGENTBOX_LAUNCH_TEMPLATE_ID={template} ${opsPython}/bin/python3 ${./control_once.py}"
-        ))
+        print(run_control())
         instance = aws_cli(
             f"ec2 describe-instances --filters Name=tag:agentbox:session,Values={SESSION}"
             " --query \"Reservations[0].Instances[0].InstanceId\" --output text"
@@ -232,18 +267,8 @@ in
 
     with subtest("Agent Box が起動し、答えが届く"):
         box.start()
-        box.wait_for_unit("fake-imds.service")
-        box.succeed(
-            "mkdir -p /run/fake-imds"
-            f" && echo -n {instance} > /run/fake-imds/instance-id"
-            f" && echo -n {SESSION} > /run/fake-imds/session"
-        )
-        box.succeed("systemctl start agentbox-agent.service")
-        answer = aws.wait_until_succeeds(OPS + "timeout 40 agentbox watch --once", timeout=300)
-        print(answer)
-        assert f"--- {SESSION} #1" in answer, answer
-        assert "HELLO-FROM-FAKE" in answer, answer
-        assert "(error)" not in answer, answer
+        start_agent()
+        wait_for_answer(1)
 
     with subtest("本物のトークンは、プロキシの先にだけ届く"):
         requests = anthropic.succeed("cat /var/log/fake-anthropic.jsonl")
@@ -265,11 +290,7 @@ in
         box.fail("su -s /bin/sh agent -c \"cat /var/lib/agentbox/journal.jsonl\"")
 
     with subtest("使わないときは、状態を知らせてから自分で停止する"):
-        aws.wait_until_succeeds(
-            AWS + f"aws ec2 describe-instances --instance-ids {instance}"
-            " --query \"Reservations[0].Instances[0].State.Name\" --output text | grep -qx stopped",
-            timeout=180,
-        )
+        wait_for_state("stopped")
         tags = instance_field(
             instance,
             "Reservations[0].Instances[0].Tags[?starts_with(Key, 'agentbox:')].[Key,Value]",
@@ -279,5 +300,60 @@ in
         assert "agentbox:busy\tfalse" in tags, tags
         box.wait_until_fails("systemctl is-active agentbox-agent.service", timeout=60)
         box.fail("systemctl is-failed agentbox-agent.service")
+
+    with subtest("次の指示で起こされ、再起動の後も、会話とファイルが残っている"):
+        box.succeed("su -s /bin/sh agent -c \"echo keep > /home/agent/workspace/proof.txt\"")
+        before = len(message_requests())
+
+        aws.succeed(OPS + f"agentbox send -s {SESSION} \"Say hello again\"")
+        print(run_control())
+        wait_for_state("running")
+        count = aws_cli(
+            f"ec2 describe-instances --filters Name=tag:agentbox:session,Values={SESSION}"
+            " --query \"length(Reservations[].Instances[])\" --output text"
+        )
+        assert count == "1", count
+
+        # EC2 の停止と起動にあたる操作。ディスクは残り、メモリーの中身は消える。
+        box.shutdown()
+        box.start()
+        start_agent()
+        wait_for_answer(2)
+
+        assert box.succeed("cat /home/agent/workspace/proof.txt").strip() == "keep"
+        box.succeed("pgrep -u agent -af claude | grep -q -- --resume")
+        after = message_requests()
+        print(after)
+        assert len(after) > before, after
+        # 前の会話を引き継いでいれば、リクエストに含まれる発言の数が増える。
+        assert after[-1]["messages"] > after[0]["messages"], after
+        assert not after[-1]["recovery"], after
+
+    with subtest("作業の途中で落ちても、復旧して答える"):
+        aws.succeed(OPS + f"agentbox send -s {SESSION} \"SLOW:25 Say hello slowly\"")
+        print(run_control())
+        # Claude Code が API の答えを待っている間に、中継と Claude Code をまとめて落とす。
+        anthropic.wait_until_succeeds("grep -q \"delay.: 25\" /var/log/fake-anthropic.jsonl", timeout=120)
+        box.succeed("grep -q \"seq.: 3\" /var/lib/agentbox/journal.jsonl")
+        box.succeed("systemctl kill --signal=KILL agentbox-agent.service")
+        wait_for_answer(3)
+
+        slow = [r for r in message_requests() if r["delay"] == 25]
+        print(slow)
+        assert len(slow) >= 2, slow
+        assert not slow[0]["recovery"], slow
+        assert slow[-1]["recovery"], slow
+        journal = box.succeed("cat /var/lib/agentbox/journal.jsonl")
+        assert journal.count("\"type\": \"received\"") == 3, journal
+
+    with subtest("最後に、もう一度自分で停止する"):
+        wait_for_state("stopped")
+        tags = instance_field(
+            instance,
+            "Reservations[0].Instances[0].Tags[?starts_with(Key, 'agentbox:')].[Key,Value]",
+        )
+        print(tags)
+        assert "agentbox:recv\t3" in tags, tags
+        assert "agentbox:busy\tfalse" in tags, tags
   '';
 }
