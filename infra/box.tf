@@ -1,60 +1,76 @@
 # Agent Box。セッションごとのEC2は、管理が、この起動テンプレートから作る。
+#
+# Agent Box のEC2には、ロールを付けない。持つのは、仮の認証情報だけ。
+# AWS への要求は、プロキシが、下のロールを引き受けて署名し直す。
 
-data "aws_iam_policy_document" "box" {
+locals {
+  # 1台の Agent Box に許す操作。プロキシは、ロールを引き受けるときにこれを重ねる。
+  # そのとき、$${session} と $${instance_id} を、要求を出した Agent Box の値に置き換える。
+  box_session_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ReceiveInstructions"
+        Effect   = "Allow"
+        Action   = ["sqs:GetQueueUrl", "sqs:ReceiveMessage", "sqs:DeleteMessage"]
+        Resource = "arn:aws:sqs:${var.region}:${local.account_id}:${local.session_queue_prefix}-$${session}.fifo"
+      },
+      {
+        Sid      = "PostAnswers"
+        Effect   = "Allow"
+        Action   = "sqs:SendMessage"
+        Resource = aws_sqs_queue.outbox.arn
+      },
+      {
+        Sid      = "StopSelf"
+        Effect   = "Allow"
+        Action   = "ec2:StopInstances"
+        Resource = "arn:aws:ec2:${var.region}:${local.account_id}:instance/$${instance_id}"
+      },
+      {
+        # 付けられる目印は、状態を知らせる2つだけ。セッションの目印は、書き換えられない。
+        # プロキシは、セッションの目印で Agent Box を見分ける。
+        Sid      = "ReportState"
+        Effect   = "Allow"
+        Action   = "ec2:CreateTags"
+        Resource = "arn:aws:ec2:${var.region}:${local.account_id}:instance/$${instance_id}"
+        Condition = {
+          "ForAllValues:StringEquals" = {
+            "aws:TagKeys" = ["agentbox:recv", "agentbox:busy"]
+          }
+        }
+      },
+    ]
+  })
+
+  # ロール自体に付ける権限。上と同じ内容で、セッションとEC2を限らないもの。
+  # 実際に使える範囲は、プロキシが重ねる権限との共通部分になる。
+  box_role_policy = replace(
+    replace(local.box_session_policy, "$${session}", "*"),
+    "$${instance_id}", "*",
+  )
+}
+
+# このロールを引き受けられるのは、プロキシだけ。
+data "aws_iam_policy_document" "box_assume" {
   statement {
-    sid       = "ReceiveInstructions"
-    actions   = ["sqs:GetQueueUrl", "sqs:ReceiveMessage", "sqs:DeleteMessage"]
-    resources = [local.session_queue_arns]
-  }
-
-  statement {
-    sid       = "PostAnswers"
-    actions   = ["sqs:SendMessage"]
-    resources = [aws_sqs_queue.outbox.arn]
-  }
-
-  statement {
-    sid       = "ReadProxyCaCertificate"
-    actions   = ["ssm:GetParameter"]
-    resources = [aws_ssm_parameter.proxy_ca.arn]
-  }
-
-  # 自分のEC2に限って、状態の目印を付け、停止する。
-  statement {
-    sid       = "ReportAndStopSelf"
-    actions   = ["ec2:CreateTags", "ec2:StopInstances"]
-    resources = ["arn:aws:ec2:${var.region}:${local.account_id}:instance/*"]
-    condition {
-      test     = "StringEquals"
-      variable = "aws:ARN"
-      values   = ["$${ec2:SourceInstanceARN}"]
-    }
-  }
-
-  dynamic "statement" {
-    for_each = length(var.assumable_role_arns) > 0 ? [1] : []
-    content {
-      sid       = "SwitchRoles"
-      actions   = ["sts:AssumeRole"]
-      resources = var.assumable_role_arns
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = [aws_iam_role.proxy.arn]
     }
   }
 }
 
 resource "aws_iam_role" "box" {
   name               = "${var.name}-box"
-  assume_role_policy = data.aws_iam_policy_document.ec2_assume.json
+  assume_role_policy = data.aws_iam_policy_document.box_assume.json
 }
 
 resource "aws_iam_role_policy" "box" {
   name   = "box"
   role   = aws_iam_role.box.id
-  policy = data.aws_iam_policy_document.box.json
-}
-
-resource "aws_iam_instance_profile" "box" {
-  name = "${var.name}-box"
-  role = aws_iam_role.box.name
+  policy = local.box_role_policy
 }
 
 resource "aws_launch_template" "box" {
@@ -65,10 +81,6 @@ resource "aws_launch_template" "box" {
   # 管理は、版を指定せずに、この起動テンプレートから作る。その場合に使われるのは既定の版。
   # 設定を変えたら、既定の版も新しい版に進める。進めないと、古いイメージで作り続ける。
   update_default_version = true
-
-  iam_instance_profile {
-    arn = aws_iam_instance_profile.box.arn
-  }
 
   network_interfaces {
     subnet_id                   = aws_subnet.box.id
@@ -82,7 +94,7 @@ resource "aws_launch_template" "box" {
     proxy_url    = local.proxy_url
     queue_prefix = local.session_queue_prefix
     outbox_url   = aws_sqs_queue.outbox.url
-    ca_parameter = local.ca_parameter_name
+    idle_seconds = var.box_idle_seconds
   }))
 
   metadata_options {

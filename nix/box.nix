@@ -86,7 +86,6 @@ in
     environment = {
       AGENTBOX_AGENT_HOME = agentHome;
       AGENTBOX_CLAUDE_COMMAND = builtins.toJSON claudeCommand;
-      AGENTBOX_IDLE_SECONDS = "900";
     };
     serviceConfig = {
       EnvironmentFile = "/run/agentbox/env";

@@ -88,12 +88,6 @@ data "aws_iam_policy_document" "control" {
       values   = ["*"]
     }
   }
-
-  statement {
-    sid       = "PassBoxRole"
-    actions   = ["iam:PassRole"]
-    resources = [aws_iam_role.box.arn]
-  }
 }
 
 resource "aws_iam_role" "control" {

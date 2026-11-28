@@ -1,21 +1,55 @@
 # プロキシ。常設。
+#
+# Agent Box の通信は、すべてここを通る。本物の認証情報を持つのは、プロキシだけ。
+# - Anthropic のトークンは、Parameter Store から読む。
+# - AWS への要求は、Agent Box のロールを引き受けて、署名し直す。
 
 data "aws_caller_identity" "current" {}
 
 locals {
   account_id         = data.aws_caller_identity.current.account_id
   parameter_arn_base = "arn:aws:ssm:${var.region}:${local.account_id}:parameter"
-  ca_parameter_name  = "/${var.name}/proxy-ca"
-}
 
-# プロキシの証明書の公開部分。値は、プロキシが起動時に書き込む。
-resource "aws_ssm_parameter" "proxy_ca" {
-  name  = local.ca_parameter_name
-  type  = "String"
-  value = "pending"
+  # Agent Box の仮の認証情報。プロキシが、本物に差し替える。agentbox/box_setup.py と同じ値。
+  placeholder = "agent-box-placeholder"
 
-  lifecycle {
-    ignore_changes = [value]
+  # プロキシの規則。形は proxy/agentbox_proxy.py を参照。
+  # 規則は、プロキシの起動時の情報に入る。変えても、イメージは作り直さない。
+  proxy_rules = {
+    mode = "enforce"
+    destinations = concat(
+      [
+        {
+          host             = "api.anthropic.com"
+          signer           = "bearer"
+          header           = "authorization"
+          prefix           = "Bearer "
+          placeholder      = local.placeholder
+          secret_parameter = var.token_parameter_name
+        },
+      ],
+      # Agent Box が指示を受け取り、答えを送り、自分の状態を知らせるための宛先。
+      [
+        for service in ["sqs", "ec2"] : {
+          host    = "${service}.${var.region}.amazonaws.com"
+          signer  = "aws"
+          service = service
+          role    = "box"
+        }
+      ],
+      var.proxy_extra_destinations,
+    )
+    passthrough = []
+    aws = {
+      region = var.region
+      vpc_id = aws_vpc.this.id
+      roles = {
+        box = {
+          arn            = aws_iam_role.box.arn
+          session_policy = jsondecode(local.box_session_policy)
+        }
+      }
+    }
   }
 }
 
@@ -36,10 +70,17 @@ data "aws_iam_policy_document" "proxy" {
     resources = ["${local.parameter_arn_base}${var.token_parameter_name}"]
   }
 
+  # 要求の送り元のアドレスから、Agent Box のセッションを求める。
   statement {
-    sid       = "PublishCaCertificate"
-    actions   = ["ssm:PutParameter"]
-    resources = [aws_ssm_parameter.proxy_ca.arn]
+    sid       = "IdentifySenders"
+    actions   = ["ec2:DescribeInstances"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "SignForBoxes"
+    actions   = ["sts:AssumeRole"]
+    resources = [aws_iam_role.box.arn]
   }
 }
 
@@ -68,10 +109,10 @@ resource "aws_instance" "proxy" {
   vpc_security_group_ids      = [aws_security_group.proxy.id]
   iam_instance_profile        = aws_iam_instance_profile.proxy.name
 
+  # 変えると、プロキシを止めて起動し直す。EC2 は作り直さないので、プロキシの証明書は変わらない。
   user_data = jsonencode({
-    region          = var.region
-    token_parameter = var.token_parameter_name
-    ca_parameter    = local.ca_parameter_name
+    region = var.region
+    rules  = local.proxy_rules
   })
 
   metadata_options {
@@ -88,4 +129,18 @@ resource "aws_instance" "proxy" {
   tags = { Name = "${var.name}-proxy" }
 
   depends_on = [aws_internet_gateway.this]
+}
+
+# プロキシが外に出るときのアドレスを、固定する。プロキシを作り直しても変わらない。
+# ほかのアカウントに置くロールで、「このアドレスからの要求だけ」という条件を書けるようにするため。
+resource "aws_eip" "proxy" {
+  domain = "vpc"
+  tags   = { Name = "${var.name}-proxy" }
+
+  depends_on = [aws_internet_gateway.this]
+}
+
+resource "aws_eip_association" "proxy" {
+  allocation_id = aws_eip.proxy.id
+  instance_id   = aws_instance.proxy.id
 }

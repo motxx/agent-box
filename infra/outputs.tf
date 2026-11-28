@@ -21,3 +21,8 @@ output "token_parameter_name" {
   description = "本物のトークンを登録する Parameter Store の名前"
   value       = var.token_parameter_name
 }
+
+output "proxy_public_ip" {
+  description = "プロキシが外に出るときのアドレス。プロキシを作り直しても変わらない"
+  value       = aws_eip.proxy.public_ip
+}

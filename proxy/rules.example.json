@@ -1,14 +1,14 @@
 {
   "mode": "enforce",
-  "inject": [
+  "destinations": [
     {
       "host": "api.anthropic.com",
+      "signer": "bearer",
       "header": "authorization",
       "prefix": "Bearer ",
-      "secret_env": "AGENTBOX_REAL_TOKEN",
-      "placeholder": "agent-box-placeholder"
+      "placeholder": "agent-box-placeholder",
+      "secret_env": "AGENTBOX_REAL_TOKEN"
     }
   ],
-  "allow": [],
   "passthrough": []
 }

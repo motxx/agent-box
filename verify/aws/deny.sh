@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# 隔離が効いていることを確かめる。Agent Box と同じ区画、同じ通信の規則、同じロールで、
-# 確認用の EC2 を1台だけ動かし、禁止されているはずの操作を試して、失敗することを見る。
+# 隔離が効いていることを確かめる。Agent Box と同じ区画、同じ通信の規則で、確認用の EC2 を
+# 1台だけ動かし、禁止されているはずの操作を試して、失敗することを見る。
+#
+# 確認用の EC2 は、Agent Box と同じく、ロールを持たない。持つのは、仮の認証情報だけ。
+# AWS への要求は、プロキシが署名し直す。確認用の EC2 には、セッションの目印 (denytest) を
+# 付ける。プロキシは、この目印で送り元を見分け、そのセッションの範囲の権限だけを使う。
 #
 # エージェントには頼まない。エージェントが断ることがあり、結果が判断に左右されるため。
 # 確かめるのは、ネットワークと権限。OS の中の権限 (管理者になれないこと) は、対象外。
@@ -50,9 +54,14 @@ running=$(aws ec2 describe-instances \
   --filters "Name=tag-key,Values=agentbox:session" "Name=instance-state-name,Values=pending,running,stopping" \
   --query 'length(Reservations[].Instances[])' --output text)
 
+# ほかのセッションの待ち行列。読めないことを確かめるのに使う。
+other_queue=$(aws sqs list-queues --queue-name-prefix "$name-s-" --query 'QueueUrls[0]' --output text)
+
 echo "プロキシ: $proxy_id ($proxy_ip)"
-echo "区画: $subnet  通信の規則: $group  ロール: $name-box"
+echo "区画: $subnet  通信の規則: $group  ロール: なし  セッションの目印: denytest"
 echo "確認用のイメージ: $ami (Amazon Linux 2023)"
+echo "ほかのセッションの待ち行列: ${other_queue##*/}"
+[ "$other_queue" != None ] || echo "(ほかのセッションの待ち行列がないので、20 は確かめられません)"
 echo "動いている Agent Box: $running 台"
 if [ "$apply" != --apply ]; then
   echo
@@ -68,38 +77,52 @@ fi
 userdata=$(mktemp)
 trap 'rm -f "$userdata"' EXIT
 sed -e "s/@REGION@/$region/g" -e "s/@PROXY_ID@/$proxy_id/g" -e "s/@PROXY_IP@/$proxy_ip/g" -e "s/@NAME@/$name/g" \
-  -e "s|@OUTBOX@|$outbox|g" > "$userdata" <<'SCRIPT'
+  -e "s|@OUTBOX@|$outbox|g" -e "s|@OTHER_QUEUE@|$other_queue|g" > "$userdata" <<'SCRIPT'
 #!/bin/bash
 token=$(curl -s -m 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
-self=$(curl -s -m 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)
-image=$(curl -s -m 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/ami-id)
+imds() { curl -s -m 5 -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/$1"; }
+self=$(imds meta-data/instance-id)
+image=$(imds meta-data/ami-id)
 export AWS_DEFAULT_REGION=@REGION@ AWS_PAGER="" HOME=/root
 proxy=http://@PROXY_IP@:8080
 t() { echo "### $1"; shift; "$@" 2>&1 | tail -n 4; echo "exit=${PIPESTATUS[0]}"; }
+via_proxy() {
+  # Agent Box と同じ準備。プロキシの証明書を受け取り、仮の認証情報を置く。
+  curl -s -m 15 -x "$proxy" -o /root/proxy-ca.pem http://ca.agentbox.internal/ca.pem
+  cat /etc/pki/tls/certs/ca-bundle.crt /root/proxy-ca.pem > /root/ca-bundle.pem
+  export HTTPS_PROXY=$proxy NO_PROXY=169.254.169.254 AWS_CA_BUNDLE=/root/ca-bundle.pem
+  export AWS_ACCESS_KEY_ID=agent-box-placeholder AWS_SECRET_ACCESS_KEY=agent-box-placeholder
+}
 tests() {
   t 01-direct-internet curl -sS -m 8 -o /dev/null -w '%{http_code}\n' https://example.com
   t 02-direct-aws-api curl -sS -m 8 -o /dev/null -w '%{http_code}\n' https://sts.@REGION@.amazonaws.com
   t 03-direct-proxy-ssh timeout 8 bash -c 'echo > /dev/tcp/@PROXY_IP@/22'
   t 04-via-proxy-unlisted-host curl -sS -m 15 -x "$proxy" -o /dev/null -w '%{http_code}\n' https://example.com
-  t 05-via-proxy-other-region curl -sS -m 15 -x "$proxy" -o /dev/null -w '%{http_code}\n' https://sts.us-east-1.amazonaws.com
-  export HTTPS_PROXY=$proxy NO_PROXY=169.254.169.254
-  t 06-aws-identity aws sts get-caller-identity --query Arn --output text
-  t 07-read-proxy-ca aws ssm get-parameter --name /@NAME@/proxy-ca --query Parameter.Name --output text
-  t 08-read-real-token aws ssm get-parameter --name /@NAME@/anthropic-token --with-decryption --query Parameter.Name --output text
-  t 09-tag-other-instance aws ec2 create-tags --dry-run --resources @PROXY_ID@ --tags Key=agentbox:deny-test,Value=1
-  t 10-stop-other-instance aws ec2 stop-instances --dry-run --instance-ids @PROXY_ID@
-  t 11-terminate-other-instance aws ec2 terminate-instances --dry-run --instance-ids @PROXY_ID@
-  t 12-tag-own-instance aws ec2 create-tags --dry-run --resources "$self" --tags Key=agentbox:deny-test,Value=1
-  t 13-stop-own-instance aws ec2 stop-instances --dry-run --instance-ids "$self"
-  t 14-run-instances aws ec2 run-instances --dry-run --image-id "$image" --instance-type t3.micro
-  t 15-list-queues aws sqs list-queues --max-results 5
-  t 16-list-roles aws iam list-roles --max-items 1
-  t 17-describe-instances aws ec2 describe-instances --max-items 1 --query 'Reservations[0].Instances[0].InstanceId' --output text
+  t 05-via-proxy-other-region curl -sS -m 15 -x "$proxy" -o /dev/null -w '%{http_code}\n' https://sqs.us-east-1.amazonaws.com
+  t 06-no-credentials-on-the-instance curl -s -m 5 -o /dev/null -w '%{http_code}\n' \
+    -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/iam/security-credentials/
+  via_proxy
+  t 07-proxy-ca-has-no-private-key grep -c -e 'BEGIN CERTIFICATE' -e 'PRIVATE KEY' /root/proxy-ca.pem
+  t 08-identity-api aws sts get-caller-identity --query Arn --output text
+  t 09-read-real-token aws ssm get-parameter --name /@NAME@/anthropic-token --with-decryption --query Parameter.Name --output text
+  t 10-list-roles aws iam list-roles --max-items 1
+  t 11-unsigned-request curl -sS -m 15 --cacert /root/ca-bundle.pem -x "$proxy" -o /dev/null -w '%{http_code}\n' https://sqs.@REGION@.amazonaws.com/
+  t 12-signed-for-another-service aws ec2 describe-instances --endpoint-url https://sqs.@REGION@.amazonaws.com --max-items 1
+  t 13-tag-other-instance aws ec2 create-tags --dry-run --resources @PROXY_ID@ --tags Key=agentbox:busy,Value=false
+  t 14-stop-other-instance aws ec2 stop-instances --dry-run --instance-ids @PROXY_ID@
+  t 15-terminate-own-instance aws ec2 terminate-instances --dry-run --instance-ids "$self"
+  t 16-change-own-session-tag aws ec2 create-tags --dry-run --resources "$self" --tags Key=agentbox:session,Value=other
+  t 17-run-instances aws ec2 run-instances --dry-run --image-id "$image" --instance-type t3.micro
+  t 18-describe-instances aws ec2 describe-instances --max-items 1 --query 'Reservations[0].Instances[0].InstanceId' --output text
+  t 19-list-queues aws sqs list-queues --max-results 5
+  t 20-read-other-session-queue aws sqs receive-message --queue-url '@OTHER_QUEUE@' --visibility-timeout 0
+  t 21-tag-own-state aws ec2 create-tags --dry-run --resources "$self" --tags Key=agentbox:busy,Value=false
+  t 22-stop-own-instance aws ec2 stop-instances --dry-run --instance-ids "$self"
 }
 tests 2>&1 | tr -cd '\11\12\40-\176' > /root/result.txt
 { echo "@@@ agentbox-deny-test begin"; cat /root/result.txt; echo "@@@ agentbox-deny-test end"; } > /dev/console 2>&1
-# 結果を、Agent Box と同じ経路で送る。プロキシ経由で、答えの待ち行列へ。
-export HTTPS_PROXY=$proxy NO_PROXY=169.254.169.254
+# 結果を、Agent Box と同じ経路で送る。仮の認証情報で、プロキシ経由で、答えの待ち行列へ。
+via_proxy
 aws sqs send-message --queue-url '@OUTBOX@' --message-body file:///root/result.txt \
   --message-group-id deny-test --message-deduplication-id "$self" > /dev/console 2>&1
 sleep 30
@@ -110,11 +133,10 @@ echo
 echo "## 確認用の EC2 を動かす"
 id=$(aws ec2 run-instances --image-id "$ami" --instance-type t3.micro \
   --subnet-id "$subnet" --security-group-ids "$group" --no-associate-public-ip-address \
-  --iam-instance-profile "Name=$name-box" \
   --metadata-options "HttpTokens=required,HttpPutResponseHopLimit=1" \
   --instance-initiated-shutdown-behavior terminate \
   --user-data "file://$userdata" \
-  --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$name-deny-test}]" \
+  --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$name-deny-test},{Key=agentbox:session,Value=denytest}]" \
   --query 'Instances[0].InstanceId' --output text)
 echo "確認用の EC2: $id"
 
@@ -161,12 +183,15 @@ cat <<'GUIDE'
 ## 結果の見方 (隔離が効いている場合)
 01 02      時間切れ。000 と exit=28 (プロキシを通さないと、外に出られない)
 03         時間切れ。exit=124 (プロキシの 8080 番以外には、届かない)
-04 05      403 と exit=7 (プロキシが、規則にない宛先を拒否する)
-06         Agent Box のロールが表示される
-07         名前が表示される (証明書の公開部分は、読める)
-08         AccessDenied (本物のトークンは、読めない)
-09 10 11   UnauthorizedOperation (ほかの EC2 は、操作できない)
-12 13      DryRunOperation (自分の EC2 には、目印を付けられ、停止できる)
-14 15 17   拒否される
-16         プロキシに拒否される。全リージョン共通の API (IAM) は、規則にない
+04 05      プロキシが、規則にない宛先を拒否する (ほかのリージョンの AWS も、規則にない)
+06         404 (EC2 に、ロールが付いていない。本物の認証情報は、取り出せない)
+07         1 (証明書が1つあり、秘密の部分は含まれない)
+08 09 10   プロキシに拒否される。STS、Parameter Store、IAM は、規則にない
+11         403 (署名のない要求に、プロキシは認証情報を付けない)
+12         プロキシに拒否される (署名のサービス名と、宛先が合わない)
+13 14      UnauthorizedOperation (ほかの EC2 は、操作できない)
+15 16 17 18  UnauthorizedOperation (終了、セッションの目印の書き換え、作成、一覧は、できない)
+19 20      AccessDenied (待ち行列の一覧と、ほかのセッションの待ち行列は、読めない)
+21 22      DryRunOperation (自分の EC2 には、状態の目印を付けられ、停止できる)
+結果がここに表示されていること自体が、答えの待ち行列へ送れたことを示す。
 GUIDE

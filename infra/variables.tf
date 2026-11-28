@@ -47,9 +47,15 @@ variable "box_volume_gb" {
   default     = 30
 }
 
-variable "assumable_role_arns" {
-  description = "Agent Box が切り替えて使えるロール。開発環境や本番環境のアカウントに置いたもの"
-  type        = list(string)
+variable "box_idle_seconds" {
+  description = "Agent Box が、指示のないまま自分で停止するまでの秒数"
+  type        = number
+  default     = 900
+}
+
+variable "proxy_extra_destinations" {
+  description = "プロキシの規則に足す宛先。形は proxy/agentbox_proxy.py を参照"
+  type        = any
   default     = []
 }
 

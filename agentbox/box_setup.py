@@ -10,8 +10,10 @@ EC2 の起動時の情報 (user data) は、次の形の JSON です。
     "proxy_url": "http://10.0.0.10:8080",
     "queue_prefix": "agentbox-s",
     "outbox_url": "https://sqs.../agentbox-outbox.fifo",
-    "ca_parameter": "/agentbox/proxy-ca"
+    "idle_seconds": 900
   }
+
+idle_seconds は省けます。省くと、中継の既定の値を使います。
 
 環境変数:
   AGENTBOX_RUN_DIR     出力先 (既定 /run/agentbox)
@@ -22,18 +24,22 @@ import json
 import os
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 from .aws import TAG_SESSION, imds, queue_name
 
 PLACEHOLDER = "agent-box-placeholder"
 
+# プロキシが、自分の証明書を配る場所。プロキシの中だけで通じる、仮のホスト名。
+PROXY_CA_URL = "http://ca.agentbox.internal/ca.pem"
+
 
 def render_env(config: dict, session: str, run_dir: str) -> dict[str, str]:
     ca = f"{run_dir}/proxy-ca.pem"
     bundle = f"{run_dir}/ca-bundle.crt"
     no_proxy = "169.254.169.254,localhost,127.0.0.1"
-    return {
+    env = {
         "AGENTBOX_SESSION": session,
         "AGENTBOX_QUEUE_NAME": queue_name(config["queue_prefix"], session),
         "AGENTBOX_OUTBOX_URL": config["outbox_url"],
@@ -54,13 +60,18 @@ def render_env(config: dict, session: str, run_dir: str) -> dict[str, str]:
         "GIT_SSL_CAINFO": bundle,
         "REQUESTS_CA_BUNDLE": bundle,
         "AWS_CA_BUNDLE": bundle,
-        # 仮の値。プロキシが、本物の値に差し替える。
+        # 仮の値。プロキシが、本物の値に差し替える。AWS への要求は、プロキシが署名し直す。
         "CLAUDE_CODE_OAUTH_TOKEN": PLACEHOLDER,
+        "AWS_ACCESS_KEY_ID": PLACEHOLDER,
+        "AWS_SECRET_ACCESS_KEY": PLACEHOLDER,
         "DISABLE_AUTOUPDATER": "1",
         # 利用状況とエラーの報告は送らない。送信先は、プロキシでも拒否している。
         "DISABLE_TELEMETRY": "1",
         "DISABLE_ERROR_REPORTING": "1",
     }
+    if "idle_seconds" in config:
+        env["AGENTBOX_IDLE_SECONDS"] = str(int(config["idle_seconds"]))
+    return env
 
 
 def format_env_file(env: dict[str, str]) -> str:
@@ -70,27 +81,27 @@ def format_env_file(env: dict[str, str]) -> str:
     return "".join(f"{key}={value}\n" for key, value in env.items())
 
 
-def fetch_proxy_ca(config: dict, attempts: int = 60) -> str:
-    """プロキシの証明書を取得する。プロキシを通るが、AWS への通信は復号されない。"""
-    import boto3
-    from botocore.config import Config
+def fetch_proxy_ca(config: dict, attempts: int = 60, delay: float = 5) -> str:
+    """プロキシの証明書 (公開してよい部分) を、プロキシ自身から受け取る。
 
-    client = boto3.client(
-        "ssm",
-        region_name=config["region"],
-        config=Config(proxies={"https": config["proxy_url"]}, retries={"max_attempts": 2}),
+    暗号化の前に受け取るものなので、平文で受け取る。届く相手は、ネットワークの規則で
+    プロキシだけに限られている。
+    """
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": config["proxy_url"]})
     )
     last_error: Exception | None = None
-    for _ in range(attempts):
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(delay)
         try:
-            value = client.get_parameter(Name=config["ca_parameter"])["Parameter"]["Value"]
-            if "BEGIN CERTIFICATE" in value:
-                return value
-            last_error = RuntimeError("the proxy has not published its certificate yet")
-            time.sleep(5)
+            value = opener.open(PROXY_CA_URL, timeout=10).read().decode("ascii")
         except Exception as error:  # プロキシの起動を待つ
             last_error = error
-            time.sleep(5)
+            continue
+        if "BEGIN CERTIFICATE" in value and "PRIVATE KEY" not in value:
+            return value
+        last_error = RuntimeError("the proxy did not return a certificate")
     raise RuntimeError(f"could not fetch the proxy certificate: {last_error!r}")
 
 

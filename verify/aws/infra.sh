@@ -67,7 +67,6 @@ fi
 proxy_filter=(--filters "Name=tag:Name,Values=$name-proxy" "Name=instance-state-name,Values=pending,running")
 proxy_before=$(aws ec2 describe-instances "${proxy_filter[@]}" \
   --query 'Reservations[0].Instances[0].InstanceId' --output text 2>/dev/null || echo None)
-ca_before=$(aws ssm get-parameter --name "/$name/proxy-ca" --query Parameter.Value --output text 2>/dev/null || echo pending)
 tofu apply -input=false -auto-approve
 tofu output -raw cli_env > "$out/cli_env"
 
@@ -75,25 +74,28 @@ echo
 echo "## プロキシの起動"
 proxy=$(aws ec2 describe-instances "${proxy_filter[@]}" \
   --query 'Reservations[0].Instances[0].InstanceId' --output text)
-echo "プロキシ: $proxy"
-# プロキシは、起動すると、自分の証明書の公開部分を Parameter Store に書く。
-# プロキシを作り直した場合は、前のプロキシが書いた値が残っているので、値が変わるまで待つ。
-stale=pending
-if [ "$proxy" != "$proxy_before" ]; then
-  stale=$ca_before
-  echo "プロキシを作り直しました (前: $proxy_before)。新しい証明書を待ちます"
-fi
-ca=$stale
-for _ in $(seq 30); do
-  ca=$(aws ssm get-parameter --name "/$name/proxy-ca" --query Parameter.Value --output text)
-  [ "$ca" != pending ] && [ "$ca" != "$stale" ] && break
-  sleep 10
-done
-if [ "$ca" = pending ] || [ "$ca" = "$stale" ]; then
-  echo "プロキシが、5分たっても証明書を書きませんでした。起動の記録の末尾:"
-  aws ec2 get-console-output --instance-id "$proxy" --latest --query Output --output text | tail -n 60 || true
+echo "プロキシ: $proxy (外に出るときのアドレス: $(tofu output -raw proxy_public_ip))"
+[ "$proxy" = "$proxy_before" ] || echo "プロキシを作り直しました (前: $proxy_before)"
+# プロキシの中の様子は、外から見えない。EC2 として起動し終えたことだけを確かめる。
+# プロキシが働いているかは、session.sh と deny.sh で確かめる。
+if aws ec2 wait instance-status-ok --instance-ids "$proxy"; then
+  echo "プロキシの EC2 が起動しました"
 else
-  echo "プロキシが証明書を書きました (${#ca} 文字)"
+  echo "プロキシの EC2 が、起動し終えません。起動の記録の末尾:"
+  aws ec2 get-console-output --instance-id "$proxy" --latest --query Output --output text | tail -n 60 || true
+fi
+
+# 古いイメージから作った Agent Box は、新しいプロキシでは動かない。
+stale=$(aws ec2 describe-instances \
+  --filters "Name=tag-key,Values=agentbox:session" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+  --query "Reservations[].Instances[?ImageId!='$box_ami'].InstanceId" --output text)
+if [ -n "$stale" ]; then
+  echo
+  echo "## 古いイメージの Agent Box"
+  echo "次の EC2 は、いまのイメージより前のものです。会話とファイルは引き継げません。"
+  echo "終了するには、次を実行します (ディスクも消えます):"
+  # shellcheck disable=SC2086
+  echo "  aws ec2 terminate-instances --instance-ids" $stale
 fi
 
 echo

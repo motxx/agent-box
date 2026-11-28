@@ -7,7 +7,6 @@ CONFIG = {
     "proxy_url": "http://10.0.0.10:8080",
     "queue_prefix": "agentbox-s",
     "outbox_url": "https://sqs.ap-northeast-1.amazonaws.com/000000000000/agentbox-outbox.fifo",
-    "ca_parameter": "/agentbox/proxy-ca",
 }
 
 
@@ -20,6 +19,14 @@ class BoxSetupTest(unittest.TestCase):
         self.assertEqual(env["NODE_EXTRA_CA_CERTS"], "/run/agentbox/proxy-ca.pem")
         self.assertEqual(env["AWS_CA_BUNDLE"], "/run/agentbox/ca-bundle.crt")
         self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "agent-box-placeholder")
+        self.assertEqual(env["AWS_ACCESS_KEY_ID"], "agent-box-placeholder")
+        self.assertEqual(env["AWS_SECRET_ACCESS_KEY"], "agent-box-placeholder")
+        self.assertNotIn("AWS_SESSION_TOKEN", env)
+
+    def test_idle_time_comes_from_the_launch_settings(self):
+        self.assertNotIn("AGENTBOX_IDLE_SECONDS", box_setup.render_env(CONFIG, "abc123", "/run"))
+        env = box_setup.render_env({**CONFIG, "idle_seconds": 300}, "abc123", "/run")
+        self.assertEqual(env["AGENTBOX_IDLE_SECONDS"], "300")
 
     def test_env_file_is_plain_key_value_lines(self):
         text = box_setup.format_env_file({"A": "1", "B": "http://x:8080"})

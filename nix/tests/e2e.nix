@@ -6,6 +6,8 @@
 #   - proxy     : 本番と同じ設定のプロキシ。
 #   - box       : 本番と同じ設定の Agent Box。Claude Code は本物を動かす。
 #
+# AWS への要求は、本番と同じく、プロキシが署名し直す。Agent Box が持つのは、仮の認証情報だけ。
+#
 # 確かめられないこと: 権限の絞り込み、AWS のネットワークの設定、EC2 の停止と起動、
 # 取り込んだイメージの起動。これらは、実際の AWS で確かめる。
 { pkgs, claudeCode }:
@@ -26,8 +28,57 @@ let
   ];
   sqsUrl = name: "https://sqs.${region}.amazonaws.com/${account}/${name}";
   tokenParameter = "/agentbox/anthropic-token";
-  caParameter = "/agentbox/proxy-ca";
   queuePrefix = "agentbox-s";
+  boxRole = "arn:aws:iam::${account}:role/agentbox-box";
+
+  # プロキシの規則。本番では、OpenTofu が同じ形のものを起動時の情報に入れる。
+  proxyRules = {
+    mode = "enforce";
+    destinations = [
+      {
+        host = "api.anthropic.com";
+        signer = "bearer";
+        header = "authorization";
+        prefix = "Bearer ";
+        placeholder = placeholder;
+        secret_parameter = tokenParameter;
+      }
+      {
+        host = "sqs.${region}.amazonaws.com";
+        signer = "aws";
+        service = "sqs";
+        role = "box";
+      }
+      {
+        host = "ec2.${region}.amazonaws.com";
+        signer = "aws";
+        service = "ec2";
+        role = "box";
+      }
+    ];
+    passthrough = [ ];
+    aws = {
+      inherit region;
+      roles.box = {
+        arn = boxRole;
+        session_policy = {
+          Version = "2012-10-17";
+          Statement = [
+            {
+              Effect = "Allow";
+              Action = "sqs:*";
+              Resource = "arn:aws:sqs:${region}:${account}:${queuePrefix}-\${session}.fifo";
+            }
+            {
+              Effect = "Allow";
+              Action = "ec2:*";
+              Resource = "arn:aws:ec2:${region}:${account}:instance/\${instance_id}";
+            }
+          ];
+        };
+      };
+    };
+  };
 
   agentbox = pkgs.callPackage ../package.nix { };
   opsPython = pkgs.python3.withPackages (ps: [ agentbox ]);
@@ -118,8 +169,7 @@ in
           ../proxy.nix
           (imds {
             inherit region;
-            token_parameter = tokenParameter;
-            ca_parameter = caParameter;
+            rules = proxyRules;
           })
         ];
         # 本物のホスト名を、代用品に向ける。
@@ -139,16 +189,17 @@ in
       };
 
     box =
-      { lib, ... }:
+      { lib, nodes, ... }:
       {
         imports = [
           ../box.nix
           (imds {
             inherit region;
-            proxy_url = "http://proxy:8080";
+            # プロキシは、送り元のアドレスで Agent Box を見分ける。アドレスの種類を1つに決める。
+            proxy_url = "http://${nodes.proxy.networking.primaryIPAddress}:8080";
             queue_prefix = queuePrefix;
             outbox_url = sqsUrl "agentbox-outbox.fifo";
-            ca_parameter = caParameter;
+            idle_seconds = 45;
           })
         ];
         virtualisation.memorySize = 3072;
@@ -158,24 +209,21 @@ in
         systemd.services.agentbox-setup = {
           wantedBy = lib.mkForce [ ];
           after = [ "fake-imds.service" ];
-          environment = {
-            AWS_CA_BUNDLE = "${caBundle}";
-            AGENTBOX_SYSTEM_CAS = "${caBundle}";
-          };
         };
-        systemd.services.agentbox-agent = {
-          wantedBy = lib.mkForce [ ];
-          environment.AGENTBOX_IDLE_SECONDS = lib.mkForce "45";
-        };
+        systemd.services.agentbox-agent.wantedBy = lib.mkForce [ ];
       };
   };
 
-  testScript = ''
+  testScript =
+    { nodes, ... }:
+    ''
     import json
 
     AWS = "${awsEnv} "
     OPS = "${opsEnv} "
     SESSION = "${session}"
+    PROXY = "http://${nodes.proxy.networking.primaryIPAddress}:8080"
+    PROXY_IP = "${nodes.proxy.networking.primaryIPAddress}"
 
     def aws_cli(command):
         return aws.succeed(AWS + "aws " + command).strip()
@@ -199,6 +247,14 @@ in
     def start_agent():
         """EC2 の起動にあたる操作。インスタンスの情報を置き、中継を起動する。"""
         box.wait_for_unit("fake-imds.service")
+        # プロキシは、送り元のアドレスから EC2 を探す。代用品の中の EC2 が持つアドレスを、
+        # この仮想マシンにも付け、プロキシへの通信の送り元にする。
+        address = instance_field(instance, "Reservations[0].Instances[0].PrivateIpAddress")
+        box.succeed(
+            f"ip addr replace {address}/32 dev eth1"
+            f" && ip route replace {PROXY_IP}/32 dev eth1 src {address}"
+        )
+        proxy.succeed(f"ip route replace {address}/32 dev eth1")
         box.succeed(
             "mkdir -p /run/fake-imds"
             f" && echo -n {instance} > /run/fake-imds/instance-id"
@@ -230,7 +286,6 @@ in
 
     with subtest("土台にあたるものを、代用品の中に作る"):
         aws_cli("ssm put-parameter --name ${tokenParameter} --type SecureString --value ${realToken}")
-        aws_cli("ssm put-parameter --name ${caParameter} --type String --value pending")
         aws_cli(
             "dynamodb create-table --table-name agentbox-sessions --billing-mode PAY_PER_REQUEST"
             " --attribute-definitions AttributeName=session,AttributeType=S"
@@ -245,15 +300,15 @@ in
             " --query LaunchTemplate.LaunchTemplateId --output text"
         )
 
-    with subtest("プロキシが起動し、証明書の公開部分を置く"):
+    with subtest("プロキシが起動し、証明書の公開部分を配る"):
         proxy.start()
         proxy.wait_for_unit("agentbox-proxy.service")
         proxy.wait_for_open_port(8080)
-        aws.wait_until_succeeds(
-            AWS + "aws ssm get-parameter --name ${caParameter} --query Parameter.Value --output text"
-            " | grep -q \"BEGIN CERTIFICATE\"",
-            timeout=120,
+        certificate = aws.wait_until_succeeds(
+            f"curl -sf -x {PROXY} http://ca.agentbox.internal/ca.pem", timeout=120
         )
+        assert "BEGIN CERTIFICATE" in certificate, certificate
+        assert "PRIVATE KEY" not in certificate, certificate
 
     with subtest("指示を入れると、管理が Agent Box を作る"):
         aws.succeed(OPS + f"agentbox send -s {SESSION} \"Say hello\"")
@@ -278,9 +333,33 @@ in
         box.succeed("grep -q ${placeholder} /run/agentbox/env")
         box.fail("grep -rqs ${realToken} /run/agentbox /home/agent /var/lib/agentbox /etc/fake-imds")
 
+    with subtest("AWS の認証情報も、Agent Box には仮の値しかない"):
+        box.succeed("grep -qx AWS_ACCESS_KEY_ID=${placeholder} /run/agentbox/env")
+        box.succeed("grep -qx AWS_SECRET_ACCESS_KEY=${placeholder} /run/agentbox/env")
+        flows = proxy.succeed("cat /var/lib/agentbox-proxy/flows.jsonl")
+        resigned = [r for r in map(json.loads, flows.splitlines()) if r.get("resigned")]
+        operations = {(r["service"], r["operation"]) for r in resigned}
+        print(operations)
+        assert ("sqs", "ReceiveMessage") in operations, operations
+        assert ("sqs", "SendMessage") in operations, operations
+        assert ("ec2", "CreateTags") in operations, operations
+        # プロキシは、送り元のアドレスから、セッションと EC2 を特定している。
+        assert {(r["session"], r["instance"], r["role"]) for r in resigned} == {
+            (SESSION, instance, "box")
+        }, resigned
+        assert "${placeholder}" not in flows, flows
+        assert "${realToken}" not in flows, flows
+
     with subtest("許可していない宛先は、拒否される"):
+        for url in ["https://example.com", "https://ssm.${region}.amazonaws.com"]:
+            code = box.succeed(
+                f"curl -s -o /dev/null -w \"%{{http_connect}}\" -x {PROXY} {url} || true"
+            ).strip()
+            assert code == "403", (url, code)
+        # 署名のない要求には、プロキシの認証情報を付けない。
         code = box.succeed(
-            "curl -s -o /dev/null -w \"%{http_connect}\" -x http://proxy:8080 https://example.com || true"
+            f"curl -s -o /dev/null -w \"%{{http_code}}\" --cacert /run/agentbox/ca-bundle.crt"
+            f" -x {PROXY} https://sqs.${region}.amazonaws.com/"
         ).strip()
         assert code == "403", code
 

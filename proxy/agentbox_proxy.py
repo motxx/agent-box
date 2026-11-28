@@ -1,40 +1,52 @@
 """Agent Box のプロキシ。mitmproxy のアドオンです。
 
-役割は3つです。
+役割は4つです。
 1. 宛先の制限: 規則ファイルにない宛先への通信を 403 で拒否します。
-2. 認証情報の差し替え: 指定した宛先へのリクエストで、指定したヘッダーに
-   仮の値が入っている場合だけ、本物の値に置き換えます。本物の値は環境変数
-   から読みます。仮の値が入っていないリクエストには手を加えません。
-3. 記録: リクエストごとに、宛先・パス・ヘッダー名・応答の状態コードを
-   JSON Lines 形式で書き出します。認証情報の値と本文は記録しません。
+2. 認証情報の付け足し: 宛先ごとに決めた付け方で、本物の認証情報を付けます。
+   Agent Box が持つのは、仮の値だけです。付け方は agentbox_signers.py にあります。
+3. 証明書の配布: プロキシの証明書 (公開してよい部分) を、Agent Box に渡します。
+4. 記録: リクエストごとに、宛先・パス・ヘッダー名・応答の状態コードを JSON Lines 形式で
+   書き出します。AWS への要求は、セッション・ロール・サービス・操作の名前も書きます。
+   認証情報の値と本文は記録しません。
 
 使い方:
     mitmdump -s agentbox_proxy.py \
         --set agentbox_rules=rules.json --set agentbox_log=flows.jsonl
 
 規則ファイル (JSON) の項目:
-    mode        "observe" は拒否せず記録だけ行います。"enforce" は拒否します。
-    inject      復号して認証情報を付け足す宛先の一覧。各要素は次の項目を持ちます。
-                  host         宛先のホスト名
-                  header       置き換えるヘッダー名
-                  prefix       値の前に付ける文字列 (例: "Bearer ")
-                  secret_env   本物の値を持つ環境変数の名前
-                  placeholder  Agent Box 側に置く仮の値
-    allow       復号するが付け足しは行わない宛先のホスト名の一覧
-    passthrough 復号せずに通す宛先のホスト名の一覧
+    mode          "observe" は宛先を拒否せず記録だけ行います。"enforce" は拒否します。
+    destinations  復号して通す宛先の一覧。各要素は次の項目を持ちます。
+                    host    宛先のホスト名
+                    signer  認証情報の付け方。"bearer" か "aws"。省くと、何も付けません
+                    port    宛先のポート。signer を指定した宛先だけで使います (既定 443)
+                    ほかの項目は、付け方ごとに決まります (agentbox_signers.py を参照)
+    passthrough   復号せずに通す宛先のホスト名の一覧
+    aws           付け方 "aws" と、Parameter Store の読み取りに使う設定
 
 ホスト名は完全一致です。"*.example.com" と書くと、その下位のホスト名すべてに
-一致します。
+一致します。先に書いた宛先が優先されます。
+
+認証情報を付ける宛先は、TLS で、決めたポートに向かう要求だけを扱います。それ以外の
+要求は、mode が "observe" でも通しません。本物の認証情報を、暗号化されていない通信に
+載せないためです。
 """
 
 import json
 import os
 import time
 
-from mitmproxy import ctx, http, tls
+from mitmproxy import ctx, exceptions, http, tls
+
+from agentbox_signers import SIGNERS, Refused, RulesError
 
 # 値を記録してよいヘッダー。認証情報を含まず、挙動の比較に必要なものだけです。
 LOGGED_HEADER_VALUES = ("anthropic-beta", "anthropic-version", "user-agent", "x-app")
+
+# プロキシの証明書を配る、仮のホスト名。外には問い合わせません。
+CA_HOST = "ca.agentbox.internal"
+CA_PATH = "/ca.pem"
+
+_RULE_KEYS = {"mode", "destinations", "passthrough", "aws"}
 
 
 def _match(host: str, patterns: list[str]) -> bool:
@@ -49,12 +61,30 @@ def _match(host: str, patterns: list[str]) -> bool:
     return False
 
 
+def check_rules(rules: dict) -> dict:
+    """規則ファイルの形を確かめる。書き間違いを、黙って無視しない。"""
+    unknown = set(rules) - _RULE_KEYS
+    if unknown:
+        raise RulesError(f"unknown keys: {sorted(unknown)}")
+    if rules.get("mode", "observe") not in ("observe", "enforce"):
+        raise RulesError(f"unknown mode: {rules['mode']!r}")
+    rules.setdefault("destinations", [])
+    rules.setdefault("passthrough", [])
+    for destination in rules["destinations"]:
+        if not destination.get("host"):
+            raise RulesError("a destination has no host")
+        signer = destination.get("signer")
+        if signer is not None and signer not in SIGNERS:
+            raise RulesError(f"{destination['host']}: unknown signer {signer!r}")
+    return rules
+
+
 class AgentBoxProxy:
     def __init__(self) -> None:
         self.mode = "observe"
-        self.inject: list[dict] = []
-        self.allow: list[str] = []
+        self.destinations: list[dict] = []
         self.passthrough: list[str] = []
+        self.signers: dict = {}
         self.log_path = ""
 
     def load(self, loader) -> None:
@@ -65,24 +95,29 @@ class AgentBoxProxy:
         if "agentbox_log" in updated:
             self.log_path = ctx.options.agentbox_log
         if "agentbox_rules" in updated and ctx.options.agentbox_rules:
-            with open(ctx.options.agentbox_rules, encoding="utf-8") as f:
-                rules = json.load(f)
-            self.mode = rules.get("mode", "observe")
-            self.inject = rules.get("inject", [])
-            self.allow = rules.get("allow", [])
-            self.passthrough = rules.get("passthrough", [])
+            try:
+                with open(ctx.options.agentbox_rules, encoding="utf-8") as f:
+                    self.apply_rules(json.load(f))
+            except (OSError, ValueError, RulesError) as error:
+                raise exceptions.OptionsError(f"agentbox_rules: {error}") from error
+
+    def apply_rules(self, rules: dict) -> None:
+        rules = check_rules(rules)
+        self.signers = {name: signer(rules) for name, signer in SIGNERS.items()}
+        self.mode = rules.get("mode", "observe")
+        self.destinations = rules["destinations"]
+        self.passthrough = rules["passthrough"]
 
     # --- 判定 -----------------------------------------------------------
 
-    def _inject_rules(self, host: str) -> list[dict]:
-        return [r for r in self.inject if _match(host, [r["host"]])]
+    def _destination(self, host: str) -> dict | None:
+        for destination in self.destinations:
+            if _match(host, [destination["host"]]):
+                return destination
+        return None
 
     def _is_allowed(self, host: str) -> bool:
-        return (
-            bool(self._inject_rules(host))
-            or _match(host, self.allow)
-            or _match(host, self.passthrough)
-        )
+        return self._destination(host) is not None or _match(host, self.passthrough)
 
     def _record(self, **fields) -> None:
         if not self.log_path:
@@ -91,6 +126,11 @@ class AgentBoxProxy:
         with open(self.log_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(fields, ensure_ascii=False) + "\n")
 
+    def _ca_certificate(self) -> bytes:
+        path = os.path.join(os.path.expanduser(ctx.options.confdir), "mitmproxy-ca-cert.pem")
+        with open(path, "rb") as f:
+            return f.read()
+
     # --- mitmproxy のフック ---------------------------------------------
 
     def http_connect(self, flow: http.HTTPFlow) -> None:
@@ -98,7 +138,8 @@ class AgentBoxProxy:
         host = flow.request.host
         allowed = self._is_allowed(host)
         blocked = self.mode == "enforce" and not allowed
-        self._record(event="connect", host=host, listed=allowed, blocked=blocked)
+        self._record(event="connect", host=host, listed=allowed, blocked=blocked,
+                     client=flow.client_conn.peername[0])
         if blocked:
             flow.response = http.Response.make(
                 403, b"blocked by agent-box proxy: destination not allowed\n"
@@ -110,62 +151,60 @@ class AgentBoxProxy:
         if _match(host, self.passthrough):
             data.ignore_connection = True
 
-    def request(self, flow: http.HTTPFlow) -> None:
-        host = flow.request.host
-        rules = self._inject_rules(host)
-        allowed = self._is_allowed(host)
+    async def request(self, flow: http.HTTPFlow) -> None:
+        request = flow.request
+        host = request.host
+        client_ip = flow.client_conn.peername[0]
+        base = {
+            "event": "request",
+            "host": host,
+            "client": client_ip,
+            "method": request.method,
+            "path": request.path.split("?", 1)[0],
+        }
 
-        if self.mode == "enforce" and not allowed:
-            self._record(event="request", host=host, blocked=True)
+        # プロキシの証明書の配布。暗号化の前に受け取るものなので、平文で渡す。
+        if request.scheme == "http" and host == CA_HOST and request.pretty_host == CA_HOST:
+            if request.method == "GET" and request.path == CA_PATH:
+                flow.response = http.Response.make(
+                    200, self._ca_certificate(), {"content-type": "application/x-pem-file"}
+                )
+            else:
+                flow.response = http.Response.make(404, b"agent-box proxy: not found\n")
+            self._record(**base, status=flow.response.status_code, served="ca")
+            return
+
+        destination = self._destination(host)
+        if destination is None and self.mode == "enforce" and not _match(host, self.passthrough):
+            self._record(**base, blocked=True)
             flow.response = http.Response.make(
                 403, b"blocked by agent-box proxy: destination not allowed\n"
             )
             return
 
-        injected = []
-        incoming = {}
-        for rule in rules:
-            name = rule["header"]
-            prefix = rule.get("prefix", "")
-            placeholder = rule.get("placeholder", "")
-            current = flow.request.headers.get(name)
-            if current is None:
-                incoming[name] = "absent"
-            elif placeholder and current == prefix + placeholder:
-                incoming[name] = "placeholder"
-            else:
-                incoming[name] = "other"
-
-            # 仮の値が入っているリクエストだけを差し替えます。認証ヘッダーを
-            # 持たないリクエスト (利用状況の送信など) に本物の値を足さないためです。
-            if incoming[name] != "placeholder":
-                continue
-
-            secret = os.environ.get(rule["secret_env"], "")
-            if not secret:
-                self._record(event="request", host=host, error="secret_env not set",
-                             secret_env=rule["secret_env"])
+        signed = {}
+        if destination is not None and destination.get("signer"):
+            try:
+                if request.scheme != "https" or request.port != destination.get("port", 443):
+                    raise Refused("credentials are only added to TLS on the expected port")
+                if request.pretty_host.lower() != host.lower():
+                    raise Refused("the Host header does not match the destination")
+                signer = self.signers[destination["signer"]]
+                signed = await signer.sign(flow, destination, client_ip)
+            except Refused as refused:
+                self._record(**base, refused=str(refused), **refused.fields)
                 flow.response = http.Response.make(
-                    502,
-                    f"agent-box proxy: environment variable {rule['secret_env']} "
-                    "is not set\n".encode(),
+                    refused.status, f"agent-box proxy: {refused}\n".encode()
                 )
                 return
-            flow.request.headers[name] = prefix + secret
-            injected.append(name)
 
         flow.metadata["agentbox"] = {
-            "host": host,
-            "method": flow.request.method,
-            "path": flow.request.path.split("?", 1)[0],
-            "header_names": sorted({k.lower() for k in flow.request.headers.keys()}),
+            **base,
+            "header_names": sorted({k.lower() for k in request.headers.keys()}),
             "header_values": {
-                k: flow.request.headers[k]
-                for k in LOGGED_HEADER_VALUES
-                if k in flow.request.headers
+                k: request.headers[k] for k in LOGGED_HEADER_VALUES if k in request.headers
             },
-            "incoming": incoming,
-            "injected": injected,
+            **signed,
         }
 
     def response(self, flow: http.HTTPFlow) -> None:
@@ -173,17 +212,23 @@ class AgentBoxProxy:
         if meta is None:
             return
         extra = {}
-        # 差し替えを行ったリクエストが拒否された場合は、原因を調べるために
-        # 宛先が返したエラー文の先頭だけを記録します。
-        if meta["injected"] and flow.response.status_code >= 400:
-            extra["error_body"] = (flow.response.get_text(strict=False) or "")[:300]
-        self._record(event="request", status=flow.response.status_code, **meta, **extra)
+        if flow.response.status_code >= 400:
+            if meta.get("resigned"):
+                # AWS のエラーは、種類だけを記録する。本文は記録しない。
+                kind = flow.response.headers.get("x-amzn-errortype")
+                if kind:
+                    extra["error_type"] = kind.split(":", 1)[0][:100]
+            elif meta.get("injected"):
+                # 差し替えを行ったリクエストが拒否された場合は、原因を調べるために
+                # 宛先が返したエラー文の先頭だけを記録します。
+                extra["error_body"] = (flow.response.get_text(strict=False) or "")[:300]
+        self._record(status=flow.response.status_code, **meta, **extra)
 
     def error(self, flow: http.HTTPFlow) -> None:
         meta = flow.metadata.get("agentbox")
         if meta is None:
             return
-        self._record(event="request", error=str(flow.error), **meta)
+        self._record(error=str(flow.error), **meta)
 
 
 addons = [AgentBoxProxy()]
