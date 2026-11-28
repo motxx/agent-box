@@ -62,6 +62,10 @@ resource "aws_launch_template" "box" {
   image_id      = var.box_ami_id
   instance_type = var.box_instance_type
 
+  # 管理は、版を指定せずに、この起動テンプレートから作る。その場合に使われるのは既定の版。
+  # 設定を変えたら、既定の版も新しい版に進める。進めないと、古いイメージで作り続ける。
+  update_default_version = true
+
   iam_instance_profile {
     arn = aws_iam_instance_profile.box.arn
   }
