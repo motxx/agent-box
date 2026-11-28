@@ -102,7 +102,7 @@ for _ in $(seq 30); do
   [ "$run" != "$before" ] && break
 done
 [ "$run" != "$before" ] || { echo "実行が見つかりません。GitHub の Actions の画面を確かめてください" >&2; exit 1; }
-gh run watch "$run" --repo "$repo" --interval 30 --exit-status || echo "(ワークフローが失敗しました)"
+gh run watch "$run" --repo "$repo" --interval 30 --exit-status || echo "(ワークフローが失敗したか、監視が途中で切れました。下の結果で確かめてください)"
 gh run view "$run" --repo "$repo" --json conclusion,url,jobs --jq '{conclusion, url, jobs: [.jobs[] | {name, conclusion}]}'
 gh run view "$run" --repo "$repo" --log-failed 2>/dev/null | tail -n 80 || true
 
