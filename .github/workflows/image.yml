@@ -1,9 +1,10 @@
 # マシンイメージを作り、AWS に取り込みます。手動で実行します。
 #
-# 事前に、リポジトリの変数 (Settings > Secrets and variables > Actions > Variables) に
-# 次の2つを設定します。値は infra/github-oidc を適用すると得られます。
-#   AWS_ROLE_ARN  取り込み用のロール
-#   AWS_REGION    取り込むリージョン
+# 事前に、リポジトリの Settings > Secrets and variables > Actions に、次の2つを設定します。
+# 値は infra/github-oidc を適用すると得られます。
+#   AWS_ROLE_ARN  取り込み用のロール。Secrets に置く。ロールの値は AWS のアカウント番号を含むため、
+#                 実行の記録に出ないようにする
+#   AWS_REGION    取り込むリージョン。Variables に置く
 name: image
 
 on:
@@ -46,7 +47,7 @@ jobs:
       - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
       - name: イメージの作成と取り込み
         env:

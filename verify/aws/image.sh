@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # infra/README.md の手順2と3。GitHub Actions が AWS に入るためのロールを作り、
-# リポジトリの変数を設定し、マシンイメージの取り込み (image) を実行する。
+# リポジトリの Secrets と変数を設定し、マシンイメージの取り込み (image) を実行する。
 #
 # 使い方:
 #   AWS_PROFILE=<名前> bash verify/aws/image.sh <owner/repo>          # 作るものを表示するだけ
@@ -83,9 +83,12 @@ tofu apply -input=false -auto-approve
 role=$(tofu output -raw role_arn)
 
 echo
-echo "## リポジトリの変数"
-gh variable set AWS_ROLE_ARN --repo "$repo" --body "$role"
+echo "## リポジトリの設定"
+# ロールの値は AWS のアカウント番号を含む。実行の記録に出ないよう、変数ではなく Secrets に置く。
+gh secret set AWS_ROLE_ARN --repo "$repo" --body "$role"
+gh variable delete AWS_ROLE_ARN --repo "$repo" 2>/dev/null || true
 gh variable set AWS_REGION --repo "$repo" --body "$region"
+gh secret list --repo "$repo"
 gh variable list --repo "$repo"
 
 echo

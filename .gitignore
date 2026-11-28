@@ -13,7 +13,7 @@ verify/*/out/
 *.tfstate
 *.tfstate.*
 *.tfvars
-!*.example.tfvars
+!example.tfvars
 
 # その他
 .direnv/

@@ -35,12 +35,21 @@ OpenTofu で、土台を作ります。セッションごとのEC2は、管理�
    cd ../..
    ```
 
-   GitHub のリポジトリの Settings > Secrets and variables > Actions > Variables に、次の2つを登録します。
+   GitHub のリポジトリの Settings > Secrets and variables > Actions に、次の2つを登録します。
 
-   | 名前 | 値 |
-   |---|---|
-   | `AWS_ROLE_ARN` | 上で表示された値 |
-   | `AWS_REGION` | リージョン |
+   | 名前 | 置き場所 | 値 |
+   |---|---|---|
+   | `AWS_ROLE_ARN` | Secrets | 上で表示された値 |
+   | `AWS_REGION` | Variables | リージョン |
+
+   ロールの値は、AWS のアカウント番号を含みます。Secrets に置くと、実行の記録では伏せ字になります。
+
+   2026年7月15日より後に作ったリポジトリでは、`github_subject_prefix` の指定も要ります。
+   値は、次のコマンドで得られます。
+
+   ```sh
+   gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+   ```
 
    アカウントに GitHub 用の OIDC プロバイダーがすでにある場合は、`create_oidc_provider = false` を書き足します。
 
