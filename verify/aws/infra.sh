@@ -86,16 +86,22 @@ else
 fi
 
 # 古いイメージから作った Agent Box は、新しいプロキシでは動かない。
+# EC2 を終了するだけだと、見回りが、記録に残ったセッションの EC2 を作り直す。
+# 先に、管理の記録と待ち行列を消す。
 stale=$(aws ec2 describe-instances \
   --filters "Name=tag-key,Values=agentbox:session" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
-  --query "Reservations[].Instances[?ImageId!='$box_ami'].InstanceId" --output text)
+  --query "Reservations[].Instances[?ImageId!='$box_ami'].[InstanceId,Tags[?Key=='agentbox:session']|[0].Value]" --output text)
 if [ -n "$stale" ]; then
+  account=$(aws sts get-caller-identity --query Account --output text)
   echo
   echo "## 古いイメージの Agent Box"
-  echo "次の EC2 は、いまのイメージより前のものです。会話とファイルは引き継げません。"
-  echo "終了するには、次を実行します (ディスクも消えます):"
-  # shellcheck disable=SC2086
-  echo "  aws ec2 terminate-instances --instance-ids" $stale
+  echo "次のセッションの EC2 は、いまのイメージより前のものです。会話とファイルは引き継げません。"
+  echo "片付けるには、次を上から順に実行します (記録、待ち行列、EC2 とそのディスクが消えます):"
+  while read -r instance session; do
+    echo "  aws dynamodb delete-item --table-name $name-sessions --key '{\"session\":{\"S\":\"$session\"}}'"
+    echo "  aws sqs delete-queue --queue-url https://sqs.$region.amazonaws.com/$account/$name-s-$session.fifo"
+    echo "  aws ec2 terminate-instances --instance-ids $instance"
+  done <<<"$stale"
 fi
 
 echo
