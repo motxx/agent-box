@@ -72,7 +72,20 @@ Agent Box（仮の値） → プロキシ（本物の値を付ける） → Anth
 
 ## 構成
 
-![Agent Box の構成。利用者の指示が、管理の受信箱、管理、指示の待ち行列を経て Agent Box に届く。Agent Box の通信は、すべてプロキシを通る](docs/agent-box-architecture.svg)
+![Agent Box の構成。Agent Box の通信はすべてプロキシを通り、プロキシがロールを引き受けて、待ち行列と EC2 の API に署名し直して届ける](docs/agent-box-architecture.svg)
+
+| 番号 | 流れ |
+|---|---|
+| 1 | 利用者が、管理の受信箱に指示を入れる。受信箱は、セッションごとに順番を保つ |
+| 2 | 管理が、受信箱の件を1件ずつ処理する。失敗したら、同じ件を最初からやり直す |
+| 3 | 指示に通し番号を付けて、セッションの待ち行列に入れる。その後に、最後に送った番号を記録する |
+| 4 | 受け取られていない指示があるか、やりかけの作業があれば、Agent Box を作成または起動する |
+| 5 | Agent Box から出る通信は、すべてプロキシを通る。Agent Box が持つのは、仮の認証情報だけ |
+| 6 | プロキシが、送り元の Agent Box を EC2 の API に問い合わせて特定し、Agent Box 用のロールを引き受ける。権限は、そのセッションに絞る |
+| 7 | プロキシが、署名を付け直して届ける。指示の受け取り、答えの書き出し、状態の報告、停止が、この経路を通る |
+| 8 | Anthropic API へは、Parameter Store から読んだ本物のトークンに差し替えて送る。規則にない宛先は、拒否する |
+| 9 | 利用者が、答えの待ち行列から答えを受け取る |
+| 10 | 待機時間が過ぎ、待ち行列が空で、やりかけがなければ、Agent Box が自分を停止する |
 
 図の元のファイルは [docs/agent-box-architecture.drawio](docs/agent-box-architecture.drawio) です。[draw.io](https://app.diagrams.net/) で編集できます。編集して push すると、GitHub Actions が画像を作り直します。
 
