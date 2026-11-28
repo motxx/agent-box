@@ -40,6 +40,17 @@ variable "github_branch" {
   default     = "master"
 }
 
+variable "github_subject_prefix" {
+  description = <<-EOT
+    GitHub が発行するトークンの、主体 (sub) の先頭部分。2026年7月15日より後に作ったリポジトリでは、
+    持ち主とリポジトリの番号を含む形 (repo:owner@123/repo@456) になる。次のコマンドで確かめられる。
+      gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+    指定しない場合は、名前だけの形 (repo:owner/repo) を使う。
+  EOT
+  type        = string
+  default     = null
+}
+
 variable "create_oidc_provider" {
   description = "GitHub 用の OIDC プロバイダーを作るか。アカウントにすでにある場合は false にする"
   type        = bool
@@ -51,6 +62,7 @@ data "aws_caller_identity" "current" {}
 locals {
   oidc_host = "token.actions.githubusercontent.com"
   oidc_arn  = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/${local.oidc_host}"
+  subject   = "${coalesce(var.github_subject_prefix, "repo:${var.github_repository}")}:ref:refs/heads/${var.github_branch}"
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -77,7 +89,7 @@ data "aws_iam_policy_document" "assume" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/${var.github_branch}"]
+      values   = [local.subject]
     }
   }
 }

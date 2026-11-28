@@ -8,6 +8,12 @@ name: image
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 作るイメージ
+        type: choice
+        options: [both, proxy, box]
+        default: both
 
 permissions:
   contents: read
@@ -27,11 +33,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [proxy, box]
+        target: ${{ fromJSON(inputs.target == 'both' && '["proxy","box"]' || format('["{0}"]', inputs.target)) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: 空き容量を増やす
+        # イメージのビルドは、ディスクを多く使う。実行環境に最初から入っている、使わない道具を消す。
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
