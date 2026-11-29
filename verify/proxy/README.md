@@ -49,9 +49,22 @@
 | ファイル | 役割 |
 |---|---|
 | `verify.sh` | プロキシと Claude Code を起動し、結果を表示します |
+| `verify-codex.sh` | プロキシと Codex を起動し、結果を表示します |
 | `../../proxy/agentbox_proxy.py` | mitmproxy に読み込ませる処理。宛先の制限、認証情報の差し替え、記録を行います |
 | `../../proxy/rules.example.json` | 許可する宛先と、差し替えの規則 |
 | `summarize.py` | 記録ファイルを要約し、成立したかを判定します |
+
+## Codex で確かめる
+
+`verify-codex.sh` は、同じことを Codex で確かめます。`codex` が要ります。アクセストークンは、ChatGPT のワークスペースの管理画面で発行し、`AGENTBOX_REAL_CODEX_TOKEN` に設定します。
+
+```bash
+read -rs AGENTBOX_REAL_CODEX_TOKEN && export AGENTBOX_REAL_CODEX_TOKEN
+bash verify-codex.sh
+unset AGENTBOX_REAL_CODEX_TOKEN
+```
+
+「リクエスト」の一覧で、`auth.openai.com` と `chatgpt.com` の行が `authorization=placeholder` かつ「差し替えあり」になっていることを確認します。「拒否」の行は、規則にない宛先（利用状況の送信など）です。`AGENTBOX_PARALLEL=2` を付けると、2つの Codex を同時に動かします。
 
 ## 規則を変える
 
