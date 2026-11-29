@@ -100,7 +100,7 @@ $ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before
 
 ## 免責
 
-Agent Box は、Anthropic と OpenAI のどちらとも関係のない、非公式のソフトウェアです。Claude Code と Codex を、それぞれの認証情報で動かします。使う前に、Anthropic と OpenAI の利用規約と利用ポリシーの最新の内容を自分で確認し、自分の使い方がそれに沿っていることを確かめてください。規約に沿って使う責任は、利用者にあります。
+Claude Code と Codex の利用には、それぞれの提供元の利用規約が適用されます。
 
 ## クレジット
 
