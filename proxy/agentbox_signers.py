@@ -36,6 +36,20 @@ def _uses(rules: dict, signer: str) -> list[dict]:
     return [d for d in rules["destinations"] if d.get("signer") == signer]
 
 
+# 宛先のサーバーが、別のパスとして読み直すかもしれない書き方。一覧と照らす前に断る。
+_AMBIGUOUS = ("/../", "/./", "//", "%2e", "%2f", "%5c", "\\")
+
+
+def _path_listed(path: str, listed: list[str]) -> bool:
+    path = path.split("?", 1)[0]
+    lowered = path.lower()
+    if any(part in lowered for part in _AMBIGUOUS) or lowered.endswith(("/..", "/.")):
+        return False
+    return any(
+        path.startswith(entry) if entry.endswith("/") else path == entry for entry in listed
+    )
+
+
 class BearerSigner:
     """ヘッダーの仮の値を、本物の値に置き換える。
 
@@ -45,6 +59,8 @@ class BearerSigner:
       placeholder       Agent Box 側に置く仮の値
       secret_parameter  本物の値を置いた Parameter Store の名前
       secret_env        本物の値を持つ環境変数の名前 (試験用。secret_parameter の代わり)
+      paths             置き換えを行うパスの一覧。"/" で終わるものは、その下のすべてに一致する。
+                        省くと、すべてのパスで置き換える
     """
 
     def __init__(self, rules: dict) -> None:
@@ -60,6 +76,12 @@ class BearerSigner:
                     f"{destination['host']}: bearer needs exactly one of "
                     "secret_parameter and secret_env"
                 )
+            paths = destination.get("paths")
+            if paths is not None and not (
+                isinstance(paths, list) and paths
+                and all(isinstance(p, str) and p.startswith("/") for p in paths)
+            ):
+                raise RulesError(f"{destination['host']}: paths must be a list of paths")
             if destination.get("secret_parameter") and not self._region:
                 raise RulesError("secret_parameter needs aws.region")
 
@@ -93,6 +115,8 @@ class BearerSigner:
         # (利用状況の送信など) に、本物の値を足さないため。
         if incoming != "placeholder":
             return {"incoming": {name: incoming}, "injected": []}
+        if "paths" in destination and not _path_listed(flow.request.path, destination["paths"]):
+            raise Refused("credentials are not added to this path", incoming={name: incoming})
         secret = await asyncio.to_thread(self._secret, destination)
         flow.request.headers[name] = prefix + secret
         return {"incoming": {name: incoming}, "injected": [name]}

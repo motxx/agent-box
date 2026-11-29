@@ -14,6 +14,10 @@ locals {
   placeholder = "agent-box-placeholder"
   # Codex は、"at-" で始まる値だけをアクセストークンとして扱う。
   codex_placeholder = "at-${local.placeholder}"
+  codex_paths = {
+    "auth.openai.com" = ["/api/accounts/v1/user-auth-credential/whoami"]
+    "chatgpt.com"     = ["/backend-api/codex/", "/backend-api/wham/"]
+  }
 
   # サービスごとの、API のホスト名。ここにないホスト名は、プロキシが通さない。
   # ECR は、API だけ。イメージの取得 (docker pull) に使うホスト名は、含めない。
@@ -43,14 +47,16 @@ locals {
         },
       ],
       # Codex は、開始時に auth.openai.com でトークンの持ち主を確かめ、chatgpt.com で応答を得る。
+      # トークンは、Codex が使うパスにだけ付ける。
       [
-        for host in ["auth.openai.com", "chatgpt.com"] : {
+        for host, paths in local.codex_paths : {
           host             = host
           signer           = "bearer"
           header           = "authorization"
           prefix           = "Bearer "
           placeholder      = local.codex_placeholder
           secret_parameter = var.codex_token_parameter_name
+          paths            = paths
         }
       ],
       # Agent Box が指示を受け取り、答えを送り、自分の状態を知らせるための宛先。

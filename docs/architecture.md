@@ -60,7 +60,7 @@ Agent Box で動かすエージェントは、Claude Code か Codex です。`in
 | | Claude Code | Codex |
 |---|---|---|
 | 仮の値を置く環境変数 | `CLAUDE_CODE_OAUTH_TOKEN` | `CODEX_ACCESS_TOKEN`（`at-` で始まる値だけが、アクセストークンとして扱われる） |
-| 認証情報を載せる宛先 | `api.anthropic.com` | `auth.openai.com`（開始時に、トークンの持ち主を確かめる）と `chatgpt.com`（応答を得る） |
+| 認証情報を載せる宛先 | `api.anthropic.com` | `auth.openai.com`（開始時に、トークンの持ち主を確かめる）と `chatgpt.com`（応答を得る）。Codex が使うパスに限る |
 | 載せ方 | `Authorization: Bearer` | 同じ。トークンを別の認証情報に交換しないので、本物の値は Agent Box に届かない |
 | プロセス | セッションの間、1つを動かし続ける | 指示1件ごとに `codex exec` を起動する。作業中に届いた指示は、中継が待たせて順に渡す |
 | 会話の識別子 | セッションの名前から計算する | Codex が発行する。中継が `/var/lib/agentbox/codex-thread` に残し、次の指示と再起動後に再開する |
