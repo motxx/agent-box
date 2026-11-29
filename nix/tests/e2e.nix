@@ -343,6 +343,12 @@ in
         start_agent()
         wait_for_answer(1)
 
+    # 待機時間が過ぎると、エージェントは自分で停止する。動いているうちに確かめる。
+    with subtest("Claude Code は、権限のない利用者で動く"):
+        box.succeed("pgrep -u agent -f claude")
+        box.succeed("test -s /var/lib/agentbox/journal.jsonl")
+        box.fail("su -s /bin/sh agent -c \"cat /var/lib/agentbox/journal.jsonl\"")
+
     with subtest("本物のトークンは、プロキシの先にだけ届く"):
         requests = anthropic.succeed("cat /var/log/fake-anthropic.jsonl")
         print(requests)
@@ -398,11 +404,6 @@ in
             f" -x {PROXY} https://sqs.${region}.amazonaws.com/"
         ).strip()
         assert code == "403", code
-
-    with subtest("Claude Code は、権限のない利用者で動く"):
-        box.succeed("pgrep -u agent -f claude")
-        box.succeed("test -s /var/lib/agentbox/journal.jsonl")
-        box.fail("su -s /bin/sh agent -c \"cat /var/lib/agentbox/journal.jsonl\"")
 
     with subtest("使わないときは、状態を知らせてから自分で停止する"):
         wait_for_state("stopped")
