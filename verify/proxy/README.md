@@ -4,9 +4,10 @@
 
 ## 必要なもの
 
-- `mitmdump`（mitmproxy に含まれるコマンド。通信を復号して書き換えるプロキシ）
-- `claude`（Claude Code）
-- `python3`
+- [Nix](https://nixos.org/)。`nix run` が、次の3つをそろえます。Nix を使わない場合は、自分で入れて `bash verify/proxy/verify.sh` を実行します。
+  - `mitmdump`（mitmproxy に含まれるコマンド。通信を復号して書き換えるプロキシ）
+  - `claude`（Claude Code）
+  - `python3`
 - Claude Code のトークン（提供元の手順で発行したもの）
 
 ## 手順
@@ -19,10 +20,10 @@
    read -rs AGENTBOX_REAL_TOKEN && export AGENTBOX_REAL_TOKEN
    ```
 
-3. このディレクトリで検証を実行します。
+3. 検証を実行します。
 
    ```bash
-   ./verify.sh
+   nix run .#verify-proxy
    ```
 
 4. 終わったら、環境変数を消します。
@@ -56,7 +57,7 @@
 
 ```bash
 read -rs AGENTBOX_REAL_CODEX_TOKEN && export AGENTBOX_REAL_CODEX_TOKEN
-bash verify-codex.sh
+nix run .#verify-proxy-codex
 unset AGENTBOX_REAL_CODEX_TOKEN
 ```
 
@@ -64,4 +65,4 @@ unset AGENTBOX_REAL_CODEX_TOKEN
 
 ## 規則を変える
 
-`proxy/rules.example.json` を複製して編集し、環境変数 `AGENTBOX_RULES` にそのパスを設定して `./verify.sh` を実行します。項目の意味は `proxy/agentbox_proxy.py` の先頭に書いてあります。
+`proxy/rules.example.json` を複製して編集し、環境変数 `AGENTBOX_RULES` にそのパスを設定して `nix run .#verify-proxy` を実行します。項目の意味は `proxy/agentbox_proxy.py` の先頭に書いてあります。

@@ -57,8 +57,10 @@ Agent Box の側は、何も変えません。Agent Box が持つのは仮の値
 ## セッションを消す
 
 ```sh
-python3 -m agentbox.cli delete -s <セッション>
+agentbox delete -s <セッション>
 ```
+
+`agentbox` は、`nix develop` のシェルに入っています。シェルに入らずに実行するときは、`nix run .#agentbox -- delete -s <セッション>` を使います。
 
 管理が、Agent Box の EC2 とそのディスク、指示の待ち行列、管理の記録を消します。会話とファイルは残りません。処理の途中の指示も、捨てられます。
 

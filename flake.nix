@@ -62,12 +62,16 @@
         proxy = mkSystem ./nix/proxy.nix;
       };
 
-      packages.${system} = {
-        agentbox = pkgs.callPackage ./nix/package.nix { };
-        # AWS に取り込むマシンイメージ。
-        box-image = self.nixosConfigurations.box.config.system.build.images.amazon;
-        proxy-image = self.nixosConfigurations.proxy.config.system.build.images.amazon;
+      packages = nixpkgs.lib.mapAttrs (_: d: { inherit (d) agentbox; }) dev // {
+        ${system} = {
+          inherit (dev.${system}) agentbox;
+          # AWS に取り込むマシンイメージ。
+          box-image = self.nixosConfigurations.box.config.system.build.images.amazon;
+          proxy-image = self.nixosConfigurations.proxy.config.system.build.images.amazon;
+        };
       };
+
+      apps = nixpkgs.lib.mapAttrs (_: d: d.apps) dev;
 
       devShells = nixpkgs.lib.mapAttrs (_: d: { default = d.shell; }) dev;
 

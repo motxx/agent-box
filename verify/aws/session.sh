@@ -3,10 +3,10 @@
 # 指示で再開すること。
 #
 # 使い方:
-#   AWS_PROFILE=<名前> bash verify/aws/session.sh new "指示"   # 新しいセッションを始めて、答えを待つ
+#   AWS_PROFILE=<名前> nix run .#session -- new "指示"   # 新しいセッションを始めて、答えを待つ
 #   AGENTBOX_PRESET=<定型> ... session.sh new "指示"           # 定型を指定して始める (省くと、既定の定型)
-#   AWS_PROFILE=<名前> bash verify/aws/session.sh say "指示"   # 同じセッションに指示して、答えを待つ
-#   AWS_PROFILE=<名前> bash verify/aws/session.sh status       # いまの状態を表示する
+#   AWS_PROFILE=<名前> nix run .#session -- say "指示"   # 同じセッションに指示して、答えを待つ
+#   AWS_PROFILE=<名前> nix run .#session -- status       # いまの状態を表示する
 #
 # 先に infra.sh --apply を済ませておく。答えは、最長で20分待つ。
 # 結果は verify/aws/out/session-<時刻>.txt に残る (.gitignore の対象)。
@@ -77,19 +77,11 @@ fi
 case "$command" in new | say) ;; *) echo "new、say、status のどれかを指定してください" >&2; exit 2 ;; esac
 [ -n "$text" ] || { echo "指示の文章を指定してください" >&2; exit 2; }
 
-# 手元のコマンドには boto3 が要る。なければ、出力用のディレクトリに専用の環境を作る。
-python=python3
-if ! python3 -c 'import boto3' 2>/dev/null; then
-  [ -x "$out/venv/bin/python" ] || python3 -m venv "$out/venv"
-  "$out/venv/bin/python" -c 'import boto3' 2>/dev/null || "$out/venv/bin/pip" install --quiet boto3
-  python="$out/venv/bin/python"
-fi
-
 cd "$root"
 
 # 前の実行で受け取りそこねた答えが残っていると、今回の答えと取り違える。先に受け取っておく。
 if [ "$command" = say ] && [ -f "$out/session" ]; then
-  AGENTBOX_WATCH_SESSION=$(cat "$out/session") "$python" - <<'PY'
+  AGENTBOX_WATCH_SESSION=$(cat "$out/session") python3 - <<'PY'
 import json, os
 import boto3
 
@@ -109,13 +101,13 @@ PY
 fi
 
 if [ "$command" = new ]; then
-  session=$("$python" -m agentbox.cli send ${AGENTBOX_PRESET:+-p "$AGENTBOX_PRESET"} "$text")
+  session=$(python3 -m agentbox.cli send ${AGENTBOX_PRESET:+-p "$AGENTBOX_PRESET"} "$text")
   [ -z "${AGENTBOX_PRESET:-}" ] || echo "定型: $AGENTBOX_PRESET"
   echo "$session" > "$out/session"
 else
   [ -f "$out/session" ] || { echo "先に new でセッションを始めてください" >&2; exit 1; }
   session=$(cat "$out/session")
-  "$python" -m agentbox.cli send -s "$session" "$text" >/dev/null
+  python3 -m agentbox.cli send -s "$session" "$text" >/dev/null
 fi
 echo "セッション: $session"
 echo "指示: $text"
@@ -124,7 +116,7 @@ echo "送信: $(date -u +%H:%M:%S)"
 echo
 echo "## 答えを待つ"
 code=0
-AGENTBOX_WATCH_SESSION=$session "$python" - <<'PY' || code=$?
+AGENTBOX_WATCH_SESSION=$session python3 - <<'PY' || code=$?
 import json, os, sys, time
 import boto3
 

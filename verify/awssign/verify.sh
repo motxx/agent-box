@@ -6,7 +6,7 @@
 # プロキシが署名を付け直した要求を、AWS が受け付けるかを見る。
 #
 # 使い方:
-#   AWS_PROFILE=<署名に使うプロファイル> bash verify/awssign/verify.sh
+#   AWS_PROFILE=<署名に使うプロファイル> nix run .#verify-awssign
 #
 # 行うこと:
 #   - 読み取りの操作 (身元、ログ、メトリクス、待ち行列、パラメーター、EC2)
@@ -14,7 +14,6 @@
 #   - 通してはいけない要求が、拒否されること
 #   - 持ち込んだ別の認証情報が、使われないこと (OTHER_PROFILE。既定は agentbox-demo-dev)
 #
-# 必要なもの: aws (v2)、python3、curl。初回は、mitmproxy と boto3 を out/venv に入れる。
 # 結果は verify/awssign/out/result.txt に残る (.gitignore の対象)。
 set -uo pipefail
 
@@ -25,10 +24,6 @@ work=$(mktemp -d)
 mkdir -p "$out" "$work/home"
 exec > >(tee "$out/result.txt") 2>&1
 
-if [ ! -x "$out/venv/bin/mitmdump" ]; then
-  python3 -m venv "$out/venv"
-  "$out/venv/bin/pip" install --quiet mitmproxy boto3
-fi
 port=${AGENTBOX_PORT:-18081}
 name=${AGENTBOX_NAME:-agentbox}
 other_profile=${OTHER_PROFILE:-agentbox-demo-dev}
@@ -44,7 +39,7 @@ echo "リージョン: $region"
 
 rm -f "$out/flows.jsonl"
 AGENTBOX_SIGN_REGION=$region AGENTBOX_SIGN_LOG="$out/flows.jsonl" \
-  "$out/venv/bin/mitmdump" -q --listen-host 127.0.0.1 -p "$port" --set confdir="$work/mitm" \
+  mitmdump -q --listen-host 127.0.0.1 -p "$port" --set confdir="$work/mitm" \
   -s "$here/resign.py" > "$work/mitm.log" 2>&1 &
 proxy_pid=$!
 bucket=""

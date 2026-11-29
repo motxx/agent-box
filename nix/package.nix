@@ -19,4 +19,6 @@ python3Packages.buildPythonPackage {
 
   # テストは、flake の check (unit-tests) で実行する。
   doCheck = false;
+
+  meta.mainProgram = "agentbox";
 }

@@ -53,6 +53,6 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          ami=$(bash scripts/upload-image.sh "$TARGET")
+          ami=$(nix run .#upload-image -- "$TARGET")
           echo "$TARGET: \`$ami\`" >> "$GITHUB_STEP_SUMMARY"
           echo "$TARGET: $ami"

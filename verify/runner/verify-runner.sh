@@ -5,7 +5,7 @@
 # 事前に必要なもの: mitmdump (mitmproxy)、claude (Claude Code)、python3
 # 使い方:
 #   read -rs AGENTBOX_REAL_TOKEN && export AGENTBOX_REAL_TOKEN
-#   bash verify-runner.sh
+#   nix run .#verify-runner
 #   unset AGENTBOX_REAL_TOKEN
 #
 # 本物のトークンはプロキシ (mitmdump) だけに渡します。確認用のスクリプトと

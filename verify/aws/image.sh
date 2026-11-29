@@ -3,8 +3,8 @@
 # リポジトリの Secrets と変数を設定し、マシンイメージの取り込み (image) を実行する。
 #
 # 使い方:
-#   AWS_PROFILE=<名前> bash verify/aws/image.sh <owner/repo>          # 作るものを表示するだけ
-#   AWS_PROFILE=<名前> bash verify/aws/image.sh <owner/repo> --apply  # 作成して、image を実行する
+#   AWS_PROFILE=<名前> nix run .#image -- <owner/repo>          # 作るものを表示するだけ
+#   AWS_PROFILE=<名前> nix run .#image -- <owner/repo> --apply  # 作成して、image を実行する
 #
 # 片方だけ作り直すときは、IMAGE_TARGET=proxy か IMAGE_TARGET=box を付ける。
 #
@@ -26,12 +26,6 @@ exec > >(tee "$root/verify/aws/out/image.txt") 2>&1
 region=${AWS_REGION:-$(aws configure get region 2>/dev/null || true)}
 region=${region:-ap-northeast-1}
 export AWS_REGION=$region AWS_PAGER=""
-
-if command -v tofu >/dev/null; then
-  tofu() { command tofu "$@"; }
-else
-  tofu() { nix shell --inputs-from "$root" nixpkgs#opentofu -c tofu "$@"; }
-fi
 
 echo "# イメージの取り込み $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 account=$(aws sts get-caller-identity --query Account --output text)

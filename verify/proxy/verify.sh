@@ -5,7 +5,7 @@
 # 事前に必要なもの: mitmdump (mitmproxy)、claude (Claude Code)、python3
 # 使い方:
 #   export AGENTBOX_REAL_TOKEN='<発行したトークン>'
-#   ./verify.sh
+#   nix run .#verify-proxy
 #
 # 本物のトークンはプロキシ (mitmdump) だけに渡します。Claude Code は環境変数を
 # すべて消した状態で起動するため、本物のトークンも普段のログイン情報も見えません。
