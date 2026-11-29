@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/IaC-OpenTofu-844fba.svg" alt="OpenTofu">
   <img src="https://img.shields.io/badge/OS-NixOS-5277c3.svg" alt="NixOS">
   <img src="https://img.shields.io/badge/model%20checked-TLA%2B-blue.svg" alt="TLA+ でモデル検査">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="ライセンス: MIT"></a>
 </p>
 
 <p align="center">
@@ -18,6 +19,7 @@
   <a href="#使い方">使い方</a> •
   <a href="#文書">文書</a> •
   <a href="#状況">状況</a> •
+  <a href="#免責">免責</a> •
   <a href="#クレジット">クレジット</a> •
   <a href="#関連">関連</a> •
   <a href="#ライセンス">ライセンス</a>
@@ -72,7 +74,7 @@ $ AWS_PROFILE=<名前> bash verify/aws/session.sh new "Reply with exactly: OK"
 $ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before?"
 ```
 
-> **Note**
+> [!NOTE]
 > どのスクリプトも、`--apply` を付けないと、作るものを表示するだけです。先に表示を読んでから、適用してください。隔離の確かめ方と、ほかのアカウントのロールの使い方を含む手順の全体は、[docs/getting-started.md](docs/getting-started.md) にあります。
 
 ## 文書
@@ -118,4 +120,8 @@ Agent Box は、Anthropic と OpenAI のどちらとも関係のない、非公�
 
 ## ライセンス
 
-[MIT License](LICENSE)
+[MIT](LICENSE)
+
+---
+
+> GitHub [@motxx](https://github.com/motxx)
