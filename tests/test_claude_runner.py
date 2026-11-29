@@ -42,6 +42,15 @@ class ClaudeRunnerTest(unittest.TestCase):
         self.assertEqual(completion.answer, "echo[1]: hello")
         self.assertFalse(completion.is_error)
 
+    def test_completion_carries_only_the_counts_of_the_usage(self):
+        runner = self.runner()
+        runner.submit(Instruction(1, "e1", "hello"), recovered=False)
+        (completion,) = wait_for(runner)
+        self.assertEqual(
+            dict(completion.usage),
+            {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 0, "num_turns": 2},
+        )
+
     def test_error_result_is_reported_as_error(self):
         runner = self.runner()
         runner.submit(Instruction(1, "e1", "FAIL"), recovered=False)

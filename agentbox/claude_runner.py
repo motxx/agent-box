@@ -25,6 +25,25 @@ RECOVERY_NOTICE = (
 _NAMESPACE = uuid.UUID("6f1f6b0e-6a4e-4d43-9d0a-5a1d3f1f2c11")
 
 
+# 応答の完了の知らせから、使用量として読む項目。数だけを読む。
+_USAGE_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
+
+
+def usage_of(event: dict) -> tuple[tuple[str, int], ...]:
+    usage = event.get("usage")
+    sources = [(name, usage.get(name)) for name in _USAGE_FIELDS] if isinstance(usage, dict) else []
+    sources.append(("num_turns", event.get("num_turns")))
+    return tuple(
+        (name, value) for name, value in sources
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    )
+
+
 class RunnerDied(Exception):
     """Claude Code のプロセスが終了した。"""
 
@@ -123,7 +142,12 @@ class ClaudeRunner:
             )
             if seqs:
                 completions.append(
-                    Completion(seqs, event.get("result") or "", bool(event.get("is_error")))
+                    Completion(
+                        seqs,
+                        event.get("result") or "",
+                        bool(event.get("is_error")),
+                        usage_of(event),
+                    )
                 )
 
     def close(self) -> None:

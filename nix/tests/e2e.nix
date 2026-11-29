@@ -285,6 +285,7 @@ in
         assert f"--- {SESSION} #{seq}" in answer, answer
         assert "HELLO-FROM-FAKE" in answer, answer
         assert "(error)" not in answer, answer
+        assert "usage: {" in answer, answer
 
     def wait_for_state(state):
         aws.wait_until_succeeds(

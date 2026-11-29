@@ -46,6 +46,8 @@ def watch(once: bool) -> None:
             mark = " (error)" if item.get("is_error") else ""
             print(f"--- {item['session']} #{','.join(map(str, item['seqs']))}{mark}")
             print(item["answer"], flush=True)
+            if item.get("usage"):
+                print("usage: " + json.dumps(item["usage"]), flush=True)
             sqs.delete_message(QueueUrl=url, ReceiptHandle=message["ReceiptHandle"])
             if once:
                 return

@@ -110,6 +110,7 @@ class Completion:
     seqs: tuple[int, ...]
     answer: str
     is_error: bool = False
+    usage: tuple[tuple[str, int], ...] = ()  # Claude Code が報告した使用量。項目の名前と値
 
 
 class Runner(Protocol):

@@ -172,10 +172,12 @@ class ProxyProcessTest(unittest.TestCase):
         self.assertEqual(len(received), 1)
         receiver.delete(received[0].receipt)
 
-        SqsOutbox(sqs, self.outbox, "s1").post(Completion(seqs=(1,), answer="答え"))
+        SqsOutbox(sqs, self.outbox, "s1").post(
+            Completion(seqs=(1,), answer="答え", usage=(("input_tokens", 12),)))
         answers = self.sqs.receive_message(QueueUrl=self.outbox).get("Messages", [])
         self.assertEqual(len(answers), 1)
-        self.assertIn("答え", answers[0]["Body"])
+        answer = json.loads(answers[0]["Body"])
+        self.assertEqual((answer["answer"], answer["usage"]), ("答え", {"input_tokens": 12}))
 
         this = Ec2Self(self.client("ec2"), self.instance)
         this.publish(recv=1, busy=False)

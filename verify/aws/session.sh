@@ -151,6 +151,8 @@ while time.time() - start < 1200:
         mark = " (エラー)" if item.get("is_error") else ""
         print(f"{int(time.time() - start):4d}秒  答え #{','.join(map(str, item['seqs']))}{mark}:")
         print(item["answer"], flush=True)
+        if item.get("usage"):
+            print("使用量: " + json.dumps(item["usage"]), flush=True)
         sqs.delete_message(QueueUrl=url, ReceiptHandle=message["ReceiptHandle"])
         sys.exit(0)
 print("20分待ちましたが、答えは届きませんでした")

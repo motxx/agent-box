@@ -43,6 +43,15 @@ for line in sys.stdin:
                 "is_error": "FAIL" in text,
                 "result": f"echo[{count}]: {text}",
                 "user_message_uuids": [message["uuid"]],
+                "num_turns": 2,
+                "total_cost_usd": 0.01,
+                "usage": {
+                    "input_tokens": 10 * count,
+                    "output_tokens": 5,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": "many",
+                    "service_tier": "standard",
+                },
             }
         ),
         flush=True,

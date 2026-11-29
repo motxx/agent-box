@@ -231,12 +231,12 @@ class SqsOutbox:
         if len(encoded) > _MAX_ANSWER_BYTES:
             answer = encoded[:_MAX_ANSWER_BYTES].decode("utf-8", errors="ignore") + "\n[truncated]"
         seqs = list(completion.seqs)
+        body = {"session": self._session, "seqs": seqs, "answer": answer, "is_error": completion.is_error}
+        if completion.usage:
+            body["usage"] = dict(completion.usage)
         self._client.send_message(
             QueueUrl=self._url,
-            MessageBody=json.dumps(
-                {"session": self._session, "seqs": seqs, "answer": answer, "is_error": completion.is_error},
-                ensure_ascii=False,
-            ),
+            MessageBody=json.dumps(body, ensure_ascii=False),
             MessageGroupId=self._session,
             MessageDeduplicationId=_dedup_id(f"{self._session}-{'-'.join(map(str, seqs))}"),
         )
