@@ -34,28 +34,24 @@ jobs:
     name: 状態管理のモデルの検査
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      TLA_TS_VERSION: 0.0.10
-      TLA_TS_SHA512: 2a2e266cc8e7dc6abc063c654555084834090b06653d4b23ddc4a0837eb979c907a6864c6ea8b7bf4bd167564f35c59f711333bc2f12f65111b4e4253530f7d0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # tla-ts と、それが依存するパッケージの版とチェックサムは、model/package-lock.json にある。
       - name: tla-ts を取得する
-        run: |
-          npm pack "tla-ts@$TLA_TS_VERSION"
-          echo "$TLA_TS_SHA512  tla-ts-$TLA_TS_VERSION.tgz" | sha512sum --check
-          npm install --global "./tla-ts-$TLA_TS_VERSION.tgz"
+        working-directory: model
+        run: npm ci --ignore-scripts
       - name: 削除のないモデルを検査する
         working-directory: model
         run: |
-          tla-ts -config proposed.cfg -workers auto AgentBoxSession.tla | tee tlc.out
+          npx --no-install tla-ts -config proposed.cfg -workers auto AgentBoxSession.tla | tee tlc.out
           grep -q "Model checking completed. No error has been found." tlc.out
           grep -q "380426 distinct states found" tlc.out
       - name: 削除のあるモデルを検査する
         working-directory: model
         run: |
-          tla-ts -config proposed-delete.cfg -workers auto AgentBoxSession.tla | tee tlc.out
+          npx --no-install tla-ts -config proposed-delete.cfg -workers auto AgentBoxSession.tla | tee tlc.out
           grep -q "Model checking completed. No error has been found." tlc.out
           grep -q "1966536 distinct states found" tlc.out
 

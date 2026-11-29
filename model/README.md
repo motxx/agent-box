@@ -151,9 +151,11 @@ TLC 2026.11.19 で実行しました。すべて、違反は見つかりませ�
 tla-ts は、TLC と同じ引数を受け取る、TypeScript で書かれたモデル検査の道具です。Node.js が必要です。
 
 ```bash
-npm install --global tla-ts@0.0.10
-tla-ts -config proposed.cfg AgentBoxSession.tla
+npm ci --ignore-scripts
+npx tla-ts -config proposed.cfg AgentBoxSession.tla
 ```
+
+tla-ts と、それが依存するパッケージの版とチェックサムは、`package-lock.json` で固定しています。
 
 | 設定ファイル | 内容 | かかった時間 |
 |---|---|---|
