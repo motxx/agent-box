@@ -1,7 +1,7 @@
 # プロキシ。常設。
 #
 # Agent Box の通信は、すべてここを通る。本物の認証情報を持つのは、プロキシだけ。
-# - Anthropic のトークンは、Parameter Store から読む。
+# - Anthropic と Codex のトークンは、Parameter Store から読む。
 # - AWS への要求は、Agent Box のロールを引き受けて、署名し直す。
 
 data "aws_caller_identity" "current" {}
@@ -12,6 +12,12 @@ locals {
 
   # Agent Box の仮の認証情報。プロキシが、本物に差し替える。agentbox/box_setup.py と同じ値。
   placeholder = "agent-box-placeholder"
+  # Codex は、"at-" で始まる値だけをアクセストークンとして扱う。
+  codex_placeholder = "at-${local.placeholder}"
+  codex_paths = {
+    "auth.openai.com" = ["/api/accounts/v1/user-auth-credential/whoami"]
+    "chatgpt.com"     = ["/backend-api/codex/", "/backend-api/wham/"]
+  }
 
   # サービスごとの、API のホスト名。ここにないホスト名は、プロキシが通さない。
   # ECR は、API だけ。イメージの取得 (docker pull) に使うホスト名は、含めない。
@@ -22,7 +28,7 @@ locals {
     ecs        = ["ecs.${var.region}.amazonaws.com"]
     ecr        = ["api.ecr.${var.region}.amazonaws.com"]
   })
-  box_hosts = [for service in ["sqs", "ec2"] : "${service}.${var.region}.amazonaws.com"]
+  box_hosts         = [for service in ["sqs", "ec2"] : "${service}.${var.region}.amazonaws.com"]
   aws_role_services = distinct(flatten([for role in values(var.aws_roles) : role.services]))
 
   # プロキシの規則。形は proxy/agentbox_proxy.py を参照。
@@ -39,6 +45,19 @@ locals {
           placeholder      = local.placeholder
           secret_parameter = var.token_parameter_name
         },
+      ],
+      # Codex は、開始時に auth.openai.com でトークンの持ち主を確かめ、chatgpt.com で応答を得る。
+      # トークンは、Codex が使うパスにだけ付ける。
+      [
+        for host, paths in local.codex_paths : {
+          host             = host
+          signer           = "bearer"
+          header           = "authorization"
+          prefix           = "Bearer "
+          placeholder      = local.codex_placeholder
+          secret_parameter = var.codex_token_parameter_name
+          paths            = paths
+        }
       ],
       # Agent Box が指示を受け取り、答えを送り、自分の状態を知らせるための宛先。
       [
@@ -98,9 +117,12 @@ data "aws_iam_policy_document" "ec2_assume" {
 
 data "aws_iam_policy_document" "proxy" {
   statement {
-    sid       = "ReadRealToken"
-    actions   = ["ssm:GetParameter"]
-    resources = ["${local.parameter_arn_base}${var.token_parameter_name}"]
+    sid     = "ReadRealToken"
+    actions = ["ssm:GetParameter"]
+    resources = [
+      "${local.parameter_arn_base}${var.token_parameter_name}",
+      "${local.parameter_arn_base}${var.codex_token_parameter_name}",
+    ]
   }
 
   # 要求の送り元のアドレスから、Agent Box のセッションを求める。

@@ -22,6 +22,11 @@ output "token_parameter_name" {
   value       = var.token_parameter_name
 }
 
+output "codex_token_parameter_name" {
+  description = "Codex のアクセストークンを登録する Parameter Store の名前"
+  value       = var.codex_token_parameter_name
+}
+
 output "proxy_role_arn" {
   description = "プロキシのロール。ほかのアカウントに置くロールが、切り替え元として信頼する"
   value       = aws_iam_role.proxy.arn

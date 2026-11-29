@@ -6,6 +6,8 @@
 
 | 変数 | 既定 | 内容 |
 |---|---|---|
+| `box_runner` | `claude` | Agent Box で動かすエージェント。`claude` か `codex`。変えた後に作るセッションから効く |
+| `codex_token_parameter_name` | `/agentbox/codex-token` | Codex のアクセストークンを置く Parameter Store の名前 |
 | `box_idle_seconds` | 900 | Agent Box が、指示のないまま自分で停止するまでの秒数 |
 | `box_instance_type` | `t3.medium` | Agent Box の EC2 の種類 |
 | `box_volume_gb` | 30 | Agent Box のディスクの大きさ |
@@ -16,6 +18,31 @@
 | `default_preset` | なし | 定型を指定しないセッションに使う定型 |
 | `proxy_extra_destinations` | なし | プロキシの規則に足す宛先。形は `proxy/agentbox_proxy.py` の先頭を参照 |
 | `patrol_enabled` | 有効 | 見回りを定期的に動かすか |
+
+## Codex のアクセストークンを入れ替える
+
+Codex のアクセストークンには期限があります（発行時に選びます。7日から90日ほど）。期限が切れると、Codex の指示はエラーの答えを返します。期限の前に、次の順番で入れ替えます。
+
+1. 提供元の管理画面で、新しいアクセストークンを発行する。
+2. Parameter Store の値を上書きする。
+
+   ```sh
+   read -rs TOKEN
+   aws ssm put-parameter --name /agentbox/codex-token --type SecureString --value "$TOKEN" --overwrite
+   unset TOKEN
+   ```
+
+3. プロキシを再起動する。プロキシは、トークンを最初に使うときに読み、その後はメモリーに持ち続けるためです。再起動の間は、Agent Box の通信が止まります。
+
+   ```sh
+   aws ec2 reboot-instances --instance-ids "$(aws ec2 describe-instances \
+     --filters Name=tag:Name,Values=agentbox-proxy Name=instance-state-name,Values=running \
+     --query 'Reservations[].Instances[].InstanceId' --output text)"
+   ```
+
+4. 管理画面で、古いアクセストークンを取り消す。
+
+Agent Box の側は、何も変えません。Agent Box が持つのは仮の値で、トークンを入れ替えても変わりません。
 
 ## 費用
 

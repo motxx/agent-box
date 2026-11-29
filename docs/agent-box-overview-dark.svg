@@ -20,7 +20,7 @@
     <rect x="510" y="132" width="220" height="36" rx="10"/>
   </g>
   <g fill="#56b866" font-size="15">
-    <text x="620" y="45">Anthropic API</text>
+    <text x="620" y="45">エージェントの API</text>
     <text x="620" y="100">開発環境（読み書き）</text>
     <text x="620" y="155">本番環境（読み取りだけ）</text>
   </g>

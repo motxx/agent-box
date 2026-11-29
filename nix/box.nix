@@ -1,10 +1,11 @@
-# Agent Box。Claude Code を動かす。持つ認証情報は、仮の値だけ。
+# Agent Box。Claude Code か Codex を動かす。持つ認証情報は、仮の値だけ。
 #
 # EC2 の起動時の情報 (user data) の形は、agentbox/box_setup.py を参照。
 {
   lib,
   pkgs,
   claudeCode,
+  codexCli,
   ...
 }:
 
@@ -13,40 +14,19 @@ let
   agentUser = "agent";
   agentHome = "/home/${agentUser}";
 
-  # Claude Code は、管理者の権限を持たない利用者で動かす。
-  claudeCommand = [
+  # エージェントは、管理者の権限を持たない利用者で動かす。
+  asAgent = program: [
     "${pkgs.util-linux}/bin/setpriv"
     "--reuid=${agentUser}"
     "--regid=users"
     "--init-groups"
     "--"
-    "${claudeCode}/bin/claude"
+    program
   ];
-in
-{
-  imports = [ ./common.nix ];
+  claudeCommand = asAgent "${claudeCode}/bin/claude";
+  codexCommand = asAgent "${codexCli}/bin/codex";
 
-  users.users.${agentUser} = {
-    isNormalUser = true;
-    home = agentHome;
-  };
-  security.sudo.enable = false;
-
-  systemd.tmpfiles.rules = [
-    "d ${agentHome}/workspace 0750 ${agentUser} users -"
-    "d ${agentHome}/.claude 0700 ${agentUser} users -"
-    "d /var/lib/agentbox 0700 root root -"
-  ];
-
-  environment.systemPackages = with pkgs; [
-    agentbox
-    claudeCode
-    awscli2
-    git
-  ];
-
-  # このマシン全体に効く、Claude Code への案内。
-  environment.etc."claude-code/CLAUDE.md".text = ''
+  guidance = ''
     # Environment
 
     - This machine runs NixOS. There is no apt, yum, or brew, and you do not have root.
@@ -65,6 +45,47 @@ in
       another AWS account with limited permissions. Without a profile, AWS calls are refused.
       Only some services, S3 buckets, and the region of this machine are reachable.
   '';
+in
+{
+  imports = [ ./common.nix ];
+
+  users.users.${agentUser} = {
+    isNormalUser = true;
+    home = agentHome;
+  };
+  security.sudo.enable = false;
+
+  systemd.tmpfiles.rules = [
+    "d ${agentHome}/workspace 0750 ${agentUser} users -"
+    "d ${agentHome}/.claude 0700 ${agentUser} users -"
+    "d ${agentHome}/.codex 0700 ${agentUser} users -"
+    # Codex は、利用者ごとの案内を ~/.codex/AGENTS.md から読む。
+    "L+ ${agentHome}/.codex/AGENTS.md - - - - /etc/codex/AGENTS.md"
+    "d /var/lib/agentbox 0700 root root -"
+  ];
+
+  environment.systemPackages = with pkgs; [
+    agentbox
+    claudeCode
+    codexCli
+    awscli2
+    git
+  ];
+
+  # このマシン全体に効く、エージェントへの案内。
+  environment.etc."claude-code/CLAUDE.md".text = guidance;
+  environment.etc."codex/AGENTS.md".text = guidance;
+
+  # 利用状況の報告と更新の確認は行わない。送信先は、プロキシでも拒否している。
+  environment.etc."codex/config.toml".text = ''
+    check_for_update_on_startup = false
+
+    [analytics]
+    enabled = false
+
+    [feedback]
+    enabled = false
+  '';
 
   # 起動時に1回、設定と証明書を用意する。
   systemd.services.agentbox-setup = {
@@ -79,17 +100,18 @@ in
     };
   };
 
-  # エージェント側の中継。指示を受け取り、Claude Code に渡し、使わないときは自分で停止する。
+  # エージェント側の中継。指示を受け取り、エージェントに渡し、使わないときは自分で停止する。
   systemd.services.agentbox-agent = {
     description = "Agent Box agent";
     wantedBy = [ "multi-user.target" ];
     requires = [ "agentbox-setup.service" ];
     after = [ "agentbox-setup.service" ];
-    # Claude Code が実行するコマンドからも、システムのコマンドが見えるようにする。
+    # エージェントが実行するコマンドからも、システムのコマンドが見えるようにする。
     path = [ "/run/current-system/sw" ];
     environment = {
       AGENTBOX_AGENT_HOME = agentHome;
       AGENTBOX_CLAUDE_COMMAND = builtins.toJSON claudeCommand;
+      AGENTBOX_CODEX_COMMAND = builtins.toJSON codexCommand;
     };
     serviceConfig = {
       EnvironmentFile = "/run/agentbox/env";

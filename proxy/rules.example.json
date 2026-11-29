@@ -8,6 +8,29 @@
       "prefix": "Bearer ",
       "placeholder": "agent-box-placeholder",
       "secret_env": "AGENTBOX_REAL_TOKEN"
+    },
+    {
+      "host": "auth.openai.com",
+      "signer": "bearer",
+      "header": "authorization",
+      "prefix": "Bearer ",
+      "placeholder": "at-agent-box-placeholder",
+      "secret_env": "AGENTBOX_REAL_CODEX_TOKEN",
+      "paths": [
+        "/api/accounts/v1/user-auth-credential/whoami"
+      ]
+    },
+    {
+      "host": "chatgpt.com",
+      "signer": "bearer",
+      "header": "authorization",
+      "prefix": "Bearer ",
+      "placeholder": "at-agent-box-placeholder",
+      "secret_env": "AGENTBOX_REAL_CODEX_TOKEN",
+      "paths": [
+        "/backend-api/codex/",
+        "/backend-api/wham/"
+      ]
     }
   ],
   "passthrough": []
