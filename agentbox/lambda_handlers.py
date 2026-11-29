@@ -40,7 +40,8 @@ def control_handler(event, context):
         try:
             control.handle(decode_inbox_event(record["body"]), store, sender, compute)
         except Exception as error:  # 1件の失敗で、関数全体を落とさない
-            print(json.dumps({"level": "error", "message_id": record["messageId"], "error": repr(error)}))
+            level = "info" if isinstance(error, control.Deferred) else "error"
+            print(json.dumps({"level": level, "message_id": record["messageId"], "error": repr(error)}))
             failures = [{"itemIdentifier": r["messageId"]} for r in records[index:]]
             break
     return {"batchItemFailures": failures}

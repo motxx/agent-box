@@ -11,6 +11,7 @@ from typing import Protocol, Sequence
 class EventKind(Enum):
     INSTRUCTION = "instruction"  # 利用者の指示
     TICK = "tick"  # 見回り。起こす必要があるかだけを確かめる
+    DELETE = "delete"  # セッションの削除
 
 
 @dataclass(frozen=True)
@@ -35,11 +36,16 @@ class Instruction:
 
 @dataclass(frozen=True)
 class SessionRecord:
-    """管理の記録。最後に送った指示の番号と識別子。定型は、最初の指示で決まり、変わらない。"""
+    """管理の記録。最後に送った指示の番号と識別子。定型は、最初の指示で決まり、変わらない。
+
+    first_id は、最初の指示の識別子。同じ名前で作り直したセッションを、前のものと区別する。
+    """
 
     last_sent: int = 0
     last_sent_id: str = ""
     preset: str = ""
+    first_id: str = ""
+    deleting: bool = False
 
 
 class BoxStatus(Enum):
@@ -48,6 +54,7 @@ class BoxStatus(Enum):
     RUNNING = "running"
     STOPPING = "stopping"
     STOPPED = "stopped"
+    TERMINATING = "terminating"  # 終了の途中。エージェントは、まだ動いていることがある
 
 
 @dataclass(frozen=True)
@@ -62,16 +69,20 @@ class BoxState:
 class SessionStore(Protocol):
     def get(self, session: str) -> SessionRecord: ...
     def put(self, session: str, record: SessionRecord) -> None: ...
+    def remove(self, session: str) -> None: ...
 
 
 class InstructionSender(Protocol):
     def send(self, session: str, instruction: Instruction) -> None: ...
+    def drop(self, session: str) -> None:
+        """セッションの待ち行列を、中の指示ごと消す。"""
 
 
 class Compute(Protocol):
     def describe(self, session: str) -> BoxState: ...
-    def create(self, session: str, preset: str) -> None: ...
+    def create(self, session: str, preset: str, first_id: str) -> None: ...
     def start(self, session: str) -> None: ...
+    def terminate(self, session: str) -> None: ...
 
 
 @dataclass(frozen=True)

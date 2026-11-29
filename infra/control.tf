@@ -38,13 +38,13 @@ data "aws_iam_policy_document" "control" {
 
   statement {
     sid       = "SessionRecords"
-    actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
     resources = [aws_dynamodb_table.sessions.arn]
   }
 
   statement {
     sid       = "SessionQueues"
-    actions   = ["sqs:CreateQueue", "sqs:TagQueue", "sqs:GetQueueUrl", "sqs:SendMessage"]
+    actions   = ["sqs:CreateQueue", "sqs:TagQueue", "sqs:GetQueueUrl", "sqs:SendMessage", "sqs:DeleteQueue"]
     resources = [local.session_queue_arns]
   }
 
@@ -77,10 +77,10 @@ data "aws_iam_policy_document" "control" {
     }
   }
 
-  # 起動は、セッションの目印が付いたEC2だけ。停止は許可しない。
+  # 起動と、セッションの削除での終了は、セッションの目印が付いたEC2だけ。停止は許可しない。
   statement {
-    sid       = "StartBoxes"
-    actions   = ["ec2:StartInstances"]
+    sid       = "StartAndTerminateBoxes"
+    actions   = ["ec2:StartInstances", "ec2:TerminateInstances"]
     resources = ["arn:aws:ec2:${var.region}:${local.account_id}:instance/*"]
     condition {
       test     = "StringLike"

@@ -1,5 +1,6 @@
 """AWS に触る部分。判断は含めません。"""
 
+import hashlib
 import json
 import re
 import urllib.request
@@ -88,6 +89,8 @@ class DynamoSessionStore:
             int(item["last_sent"]["N"]),
             item["last_sent_id"]["S"],
             item.get("preset", {}).get("S", ""),
+            item.get("first_id", {}).get("S", ""),
+            item.get("deleting", {}).get("BOOL", False),
         )
 
     def put(self, session: str, record: SessionRecord) -> None:
@@ -98,7 +101,14 @@ class DynamoSessionStore:
         }
         if record.preset:
             item["preset"] = {"S": record.preset}
+        if record.first_id:
+            item["first_id"] = {"S": record.first_id}
+        if record.deleting:
+            item["deleting"] = {"BOOL": True}
         self._client.put_item(TableName=self._table, Item=item)
+
+    def remove(self, session: str) -> None:
+        self._client.delete_item(TableName=self._table, Key={"session": {"S": session}})
 
     def sessions(self) -> list[str]:
         names: list[str] = []
@@ -132,6 +142,13 @@ class SqsInstructionSender:
             MessageDeduplicationId=_dedup_id(instruction.event_id),
         )
 
+    def drop(self, session: str) -> None:
+        try:
+            url = self._client.get_queue_url(QueueName=queue_name(self._prefix, session))["QueueUrl"]
+            self._client.delete_queue(QueueUrl=url)
+        except self._client.exceptions.QueueDoesNotExist:
+            pass
+
 
 class Ec2Compute:
     """Agent Box を、起動テンプレートから作る。
@@ -154,10 +171,11 @@ class Ec2Compute:
             "running": BoxStatus.RUNNING,
             "stopping": BoxStatus.STOPPING,
             "stopped": BoxStatus.STOPPED,
+            "shutting-down": BoxStatus.TERMINATING,
         }[instance["State"]["Name"]]
         return BoxState(status, int(tags.get(TAG_RECV, "0")), tags.get(TAG_BUSY) == "true")
 
-    def create(self, session: str, preset: str) -> None:
+    def create(self, session: str, preset: str, first_id: str) -> None:
         tags = [{"Key": TAG_SESSION, "Value": session}, {"Key": "Name", "Value": f"agentbox-{session}"}]
         if check_preset(preset):
             tags.append({"Key": TAG_PRESET, "Value": preset})
@@ -165,7 +183,7 @@ class Ec2Compute:
             LaunchTemplate={"LaunchTemplateId": self._launch_template_id},
             MinCount=1,
             MaxCount=1,
-            ClientToken=f"agentbox-{check_session(session)}",  # 同じセッションで2台作らない
+            ClientToken=_client_token(check_session(session), first_id),
             TagSpecifications=[
                 {"ResourceType": "instance", "Tags": tags},
                 {"ResourceType": "volume", "Tags": tags},
@@ -177,11 +195,17 @@ class Ec2Compute:
         if instance is not None:
             self._client.start_instances(InstanceIds=[instance["InstanceId"]])
 
+    def terminate(self, session: str) -> None:
+        instance = self._find(session)
+        if instance is not None:
+            self._client.terminate_instances(InstanceIds=[instance["InstanceId"]])
+
     def _find(self, session: str):
+        states = ["pending", "running", "stopping", "stopped", "shutting-down"]
         response = self._client.describe_instances(
             Filters=[
                 {"Name": f"tag:{TAG_SESSION}", "Values": [session]},
-                {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped"]},
+                {"Name": "instance-state-name", "Values": states},
             ]
         )
         instances = [i for r in response["Reservations"] for i in r["Instances"]]
@@ -260,6 +284,15 @@ class Ec2Self:
 
     def stop_self(self) -> None:
         self._client.stop_instances(InstanceIds=[self._instance_id])
+
+
+def _client_token(session: str, first_id: str) -> str:
+    """同じセッションで2台作らないための値。
+
+    EC2 は、終了した後も、同じ値での作成を前の作成の繰り返しとして扱う。
+    同じ名前で作り直したセッションでは、値を変える。
+    """
+    return "agentbox-" + hashlib.sha256(f"{session}:{first_id}".encode()).hexdigest()[:40]
 
 
 def _dedup_id(value: str) -> str:

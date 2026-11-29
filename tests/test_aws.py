@@ -160,6 +160,26 @@ class AwsTest(unittest.TestCase):
         (instance,) = self.instances()
         self.assertEqual(instance["State"]["Name"], "running")
 
+    def test_deleted_session_leaves_no_box_queue_or_record_and_its_name_can_be_reused(self):
+        session = cli.send(None, "指示")
+        self.assertEqual(self.run_control(), 1)
+
+        cli.delete(session)
+        self.assertEqual(self.run_control(), 1)
+        self.assertEqual([i["State"]["Name"] for i in self.instances()], ["terminated"])
+
+        # 続きは、見回りが進める。
+        self.assertEqual(lambda_handlers.patrol_handler({}, None), {"sessions": 1})
+        self.assertEqual(self.run_control(), 1)
+        with self.assertRaises(self.sqs.exceptions.QueueDoesNotExist):
+            self.sqs.get_queue_url(QueueName=queue_name("agentbox-s", session))
+        self.assertEqual(lambda_handlers.patrol_handler({}, None), {"sessions": 0})
+
+        cli.send(session, "作り直した後の指示")
+        self.assertEqual(self.run_control(), 1)
+        states = sorted(i["State"]["Name"] for i in self.instances())
+        self.assertEqual(states, ["running", "terminated"])
+
     def test_redelivered_inbox_event_does_not_create_a_second_instruction_or_box(self):
         session = cli.send(None, "指示")
         message = self.sqs.receive_message(QueueUrl=self.inbox, VisibilityTimeout=0)["Messages"][0]
