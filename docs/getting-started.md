@@ -5,8 +5,7 @@
 ## 必要なもの
 
 - **AWS アカウント**：エージェント専用のものを勧めます。EC2 は x86_64 を使います。
-- **Claude のサブスクリプション**：`claude setup-token` で、トークンを発行します。
-- **ChatGPT Business のワークスペース**（Codex を使う場合）：管理画面で、Codex のアクセストークンを発行します。
+- **エージェントの認証情報**：動かすエージェント（Claude Code か Codex）のトークン。それぞれの提供元の手順で、自分で発行します。
 - **GitHub のリポジトリ**：このリポジトリの複製。マシンイメージを、GitHub Actions で作ります。
 - **手元の道具**：AWS CLI v2、[OpenTofu](https://opentofu.org/)、`gh`、`jq`、Python 3.11 以上。[Nix](https://nixos.org/) があれば、`nix develop` でまとめて入ります。
 

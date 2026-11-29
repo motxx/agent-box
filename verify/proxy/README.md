@@ -7,15 +7,11 @@
 - `mitmdump`（mitmproxy に含まれるコマンド。通信を復号して書き換えるプロキシ）
 - `claude`（Claude Code）
 - `python3`
-- Claude のサブスクリプション
+- Claude Code のトークン（提供元の手順で発行したもの）
 
 ## 手順
 
-1. 普段使っているシェルで、長期トークンを発行します。ブラウザーで承認すると、端末にトークンが表示されます。
-
-   ```bash
-   claude setup-token
-   ```
+1. 提供元の手順で、Claude Code のトークンを発行します。
 
 2. トークンを環境変数に設定します。次のコマンドは入力した文字を画面に表示せず、シェルの履歴にも残しません。実行後にトークンを貼り付けて Enter を押します。
 
@@ -56,7 +52,7 @@
 
 ## Codex で確かめる
 
-`verify-codex.sh` は、同じことを Codex で確かめます。`codex` が要ります。アクセストークンは、ChatGPT のワークスペースの管理画面で発行し、`AGENTBOX_REAL_CODEX_TOKEN` に設定します。
+`verify-codex.sh` は、同じことを Codex で確かめます。`codex` が要ります。アクセストークンは、提供元の管理画面で発行し、`AGENTBOX_REAL_CODEX_TOKEN` に設定します。
 
 ```bash
 read -rs AGENTBOX_REAL_CODEX_TOKEN && export AGENTBOX_REAL_CODEX_TOKEN

@@ -9,10 +9,10 @@ Agent Box の中には、本物の認証情報を置きません。プロキシ�
 ```mermaid
 sequenceDiagram
   autonumber
-  participant C as Claude Code<br/>(Agent Box)
+  participant C as エージェント<br/>(Agent Box)
   participant P as プロキシ
   participant S as Parameter Store
-  participant A as 許可した宛先<br/>(Anthropic API)
+  participant A as 許可した宛先<br/>(エージェントの API)
   participant X as 許可していない宛先
 
   S->>P: 本物のトークン
@@ -88,9 +88,9 @@ flowchart LR
 | 利用者 | 動かすもの | できること |
 |---|---|---|
 | 管理者 | 中継。指示の受け取り、記録簿、眠る判定 | 記録簿の読み書き |
-| 権限のない利用者 `agent` | Claude Code | 作業ディレクトリの中の操作。記録簿は読めない |
+| 権限のない利用者 `agent` | エージェント（Claude Code か Codex） | 作業ディレクトリの中の操作。記録簿は読めない |
 
-Claude Code は、確認を求めずにコマンドを実行します。中継と、眠る判定は、エージェントが書き換えられない場所で動きます。
+エージェントは、確認を求めずにコマンドを実行します。中継と、眠る判定は、エージェントが書き換えられない場所で動きます。
 
 ## プロキシの記録
 

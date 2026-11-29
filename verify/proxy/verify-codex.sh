@@ -4,7 +4,7 @@
 #
 # 事前に必要なもの: mitmdump (mitmproxy)、codex、python3
 # 使い方:
-#   export AGENTBOX_REAL_CODEX_TOKEN='<ChatGPT の管理画面で発行したアクセストークン>'
+#   export AGENTBOX_REAL_CODEX_TOKEN='<発行したアクセストークン>'
 #   ./verify-codex.sh
 #
 # AGENTBOX_PARALLEL=2 のように数を指定すると、その数の Codex を同時に動かします。
