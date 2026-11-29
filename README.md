@@ -23,7 +23,7 @@
   <a href="#ライセンス">ライセンス</a>
 </p>
 
-![Agent Box の構成。Agent Box の通信はすべてプロキシを通り、プロキシがロールを引き受けて、待ち行列と EC2 の API に署名し直して届ける](docs/agent-box-architecture.svg)
+![Agent Box の概要。Agent Box が持つのは仮の認証情報だけ。通信はすべてプロキシを通り、プロキシが規則にある宛先だけを通して、本物の認証情報を付ける](docs/agent-box-overview.svg)
 
 ## 主な特徴
 
@@ -75,7 +75,7 @@ $ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before
 | 文書 | 内容 |
 |---|---|
 | [docs/getting-started.md](docs/getting-started.md) | 必要なものと、配置から指示を入れるまでの手順 |
-| [docs/architecture.md](docs/architecture.md) | 指示と通信の流れ、構成図の読み方、部品の一覧、リポジトリの構成 |
+| [docs/architecture.md](docs/architecture.md) | AWS の構成図、指示と通信の流れ、部品の一覧、リポジトリの構成 |
 | [docs/isolation.md](docs/isolation.md) | 認証情報、AWS の権限、ほかのアカウントのロール、プロキシの記録 |
 | [docs/operations.md](docs/operations.md) | 設定の変数、費用、片付け |
 | [docs/testing.md](docs/testing.md) | テストと、手元での検証 |

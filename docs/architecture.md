@@ -59,7 +59,7 @@ Agent Box（仮の値） → プロキシ（本物の値を付ける） → Anth
 | 9 | 利用者が、答えの待ち行列から答えを受け取る |
 | 10 | 待機時間が過ぎ、待ち行列が空で、やりかけがなければ、Agent Box が自分を停止する |
 
-図の元のファイルは [docs/agent-box-architecture.drawio](agent-box-architecture.drawio) です。[draw.io](https://app.diagrams.net/) で編集できます。編集して push すると、GitHub Actions が画像を作り直します。
+図の元のファイルは [docs/agent-box-architecture.drawio](agent-box-architecture.drawio) です。[draw.io](https://app.diagrams.net/) で編集できます。編集して push すると、GitHub Actions が画像を作り直します。`.svg` は、手元で書き出してコミットしないでください。書き出した結果は、書体などの環境で変わるので、GitHub Actions が作り直して、もう一度コミットすることになります。
 
 | 部品 | 役割 | AWS の部品 | 寿命 |
 |---|---|---|---|
@@ -119,6 +119,6 @@ sequenceDiagram
 | `model/` | 状態管理のモデル (TLA+) |
 | `tests/` | 状態管理とプロキシのテスト |
 | `verify/` | 手元で動かす検証と、実際の AWS での確認 |
-| `docs/` | 文書と構成図。図は `.drawio` が元のファイルで、`.svg` は GitHub Actions が書き出す |
+| `docs/` | 文書と図。構成図は `.drawio` が元のファイルで、`.svg` は GitHub Actions が書き出す。概要の図 (`agent-box-overview.svg`) は、手で書いた SVG |
 
 [← README に戻る](../README.md)
