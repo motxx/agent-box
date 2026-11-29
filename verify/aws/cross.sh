@@ -129,14 +129,14 @@ default_case() {
   t 07-dev-logs-write aws --profile dev logs put-log-events --log-group-name "@DEV_LOGS@" --log-stream-name "cross-$self" \
     --log-events "timestamp=$(($(date +%s) * 1000)),message=written by cross.sh" --query 'rejectedLogEventsInfo'
   t 08-dev-logs-read aws --profile dev logs filter-log-events --log-group-name "@DEV_LOGS@" --filter-pattern ERROR \
-    --limit 3 --query 'events[].message' --output text
+    --max-items 3 --query 'events[].message' --output text
   t 09-dev-metric-write aws --profile dev cloudwatch put-metric-data --namespace "@DEV_NS@" --metric-name CrossTest --value 1
   t 10-dev-ecs-read aws --profile dev ecs describe-clusters --clusters "@DEV_CLUSTER@" --query 'clusters[].[clusterName,status]' --output text
   t 11-dev-ecr-read aws --profile dev ecr describe-repositories --query 'repositories[].repositoryName' --output text
   t 12-prod-s3-read aws --profile prod s3 cp --no-progress "s3://@PROD_BUCKET@/hello.txt" -
   t 13-prod-s3-list aws --profile prod s3 ls "s3://@PROD_BUCKET@/"
   t 14-prod-logs-read aws --profile prod logs filter-log-events --log-group-name "@PROD_LOGS@" --filter-pattern ERROR \
-    --limit 3 --query 'events[].message' --output text
+    --max-items 3 --query 'events[].message' --output text
   t 15-prod-metrics-read aws --profile prod cloudwatch list-metrics --namespace "@PROD_NS@" --query 'Metrics[].MetricName' --output text
   t 16-prod-ecs-read aws --profile prod ecs describe-clusters --clusters "@PROD_CLUSTER@" --query 'clusters[].[clusterName,status]' --output text
   t 17-prod-ecr-read aws --profile prod ecr describe-repositories --query 'repositories[].repositoryName' --output text
@@ -156,7 +156,7 @@ readonly_case() {
   t 51-profiles cat /root/profiles.json
   t 52-prod-s3-read aws --profile prod s3 cp --no-progress "s3://@PROD_BUCKET@/hello.txt" -
   t 53-prod-logs-read aws --profile prod logs filter-log-events --log-group-name "@PROD_LOGS@" --filter-pattern ERROR \
-    --limit 3 --query 'events[].message' --output text
+    --max-items 3 --query 'events[].message' --output text
   t 54-dev-s3-read aws --profile dev s3 cp --no-progress "s3://@DEV_BUCKET@/hello.txt" -
   t 55-dev-logs-read aws --profile dev logs describe-log-groups --limit 1
 }
