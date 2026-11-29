@@ -119,6 +119,6 @@ sequenceDiagram
 | `model/` | 状態管理のモデル (TLA+) |
 | `tests/` | 状態管理とプロキシのテスト |
 | `verify/` | 手元で動かす検証と、実際の AWS での確認 |
-| `docs/` | 文書と図。構成図は `.drawio` が元のファイルで、`.svg` は GitHub Actions が書き出す。概要の図 (`agent-box-overview.svg`) は、手で書いた SVG |
+| `docs/` | 文書と図。構成図は `.drawio` が元のファイルで、`.svg` は GitHub Actions が書き出す。概要の図 (`agent-box-overview-light.svg` と `-dark.svg`) は、手で書いた SVG |
 
 [← README に戻る](../README.md)

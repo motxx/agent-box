@@ -23,7 +23,12 @@
   <a href="#ライセンス">ライセンス</a>
 </p>
 
-![Agent Box の概要。Agent Box が持つのは仮の認証情報だけ。通信はすべてプロキシを通り、プロキシが規則にある宛先だけを通して、本物の認証情報を付ける](docs/agent-box-overview.svg)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/agent-box-overview-dark.svg">
+    <img src="docs/agent-box-overview-light.svg" alt="Agent Box の概要。Agent Box が持つのは仮の認証情報だけ。通信はすべてプロキシを通り、プロキシは、許可した宛先には本物の認証情報を付けて届け、規則にない宛先は拒否する" width="740">
+  </picture>
+</p>
 
 ## 主な特徴
 

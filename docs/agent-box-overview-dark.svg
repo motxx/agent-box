@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="290" viewBox="0 0 740 290" role="img" aria-labelledby="title desc" font-family="-apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', 'Yu Gothic', Meiryo, sans-serif" font-size="17" font-weight="600" text-anchor="middle">
+  <title id="title">Agent Box の概要</title>
+  <desc id="desc">Agent Box が持つのは仮の認証情報だけ。通信はすべてプロキシを通る。プロキシは、許可した宛先には本物の認証情報を付けて届け、規則にない宛先は拒否する。</desc>
+  <g fill="none" stroke-width="3" stroke-linecap="round">
+    <path d="M160 135 H260" stroke="#6ea0d8"/>
+    <path d="M380 135 C450 135 440 40 510 40" stroke="#56b866"/>
+    <path d="M380 135 C450 135 440 95 510 95" stroke="#56b866"/>
+    <path d="M380 135 C450 135 440 150 510 150" stroke="#56b866"/>
+    <path d="M380 135 C440 135 410 245 462 245" stroke="#e5746e"/>
+    <path d="M462 235 L482 255 M482 235 L462 255" stroke="#e5746e" stroke-width="4"/>
+    <path d="M494 245 H510" stroke="#e5746e" stroke-dasharray="2 7"/>
+  </g>
+  <rect x="10" y="113" width="150" height="44" rx="12" fill="#6ea0d8"/>
+  <text x="85" y="141" fill="#0d1117">Agent Box</text>
+  <rect x="260" y="113" width="120" height="44" rx="12" fill="none" stroke="#6ea0d8" stroke-width="3"/>
+  <text x="320" y="141" fill="#6ea0d8">プロキシ</text>
+  <g fill="none" stroke="#56b866" stroke-width="3">
+    <rect x="510" y="22" width="220" height="36" rx="10"/>
+    <rect x="510" y="77" width="220" height="36" rx="10"/>
+    <rect x="510" y="132" width="220" height="36" rx="10"/>
+  </g>
+  <g fill="#56b866" font-size="15">
+    <text x="620" y="45">Anthropic API</text>
+    <text x="620" y="100">開発環境（読み書き）</text>
+    <text x="620" y="155">本番環境（読み取りだけ）</text>
+  </g>
+  <rect x="510" y="227" width="220" height="36" rx="10" fill="none" stroke="#e5746e" stroke-width="3" stroke-dasharray="8 6"/>
+  <text x="620" y="250" fill="#e5746e" font-size="15">規則にない宛先</text>
+  <g font-size="13" font-weight="500">
+    <text x="210" y="124" fill="#6ea0d8">仮の値</text>
+    <text x="430" y="62" fill="#56b866">本物の値</text>
+    <text x="420" y="268" fill="#e5746e">拒否</text>
+  </g>
+</svg>
