@@ -45,7 +45,7 @@
 * いつでも再開できる
   - 会話とファイルは、ディスクに残ります。停止をまたいで、続きから再開します。
 * サブスクリプションで動く
-  - Claude のサブスクリプションのトークンを使います。従量課金の API キーは使いません。
+  - Claude のサブスクリプションのトークンを使います。従量課金の API キーは使いません。Claude Code の代わりに、OpenAI の Codex を ChatGPT Business のアクセストークンで動かすこともできます。
 * 検査した状態管理
   - 指示の受け渡しと、起動と停止の規則を、モデル検査（TLA+）で確かめています。
 * 確認なしで作業させられる
@@ -96,11 +96,16 @@ $ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before
 
 費用の概算は、常設のプロキシが月に約26ドル（東京リージョン）で、ほかは Agent Box が動いた時間とディスクの分です。内訳は [docs/operations.md](docs/operations.md) にあります。
 
+## 免責
+
+Agent Box は、Anthropic と OpenAI のどちらとも関係のない、非公式のソフトウェアです。Claude Code と Codex を、それぞれの認証情報で動かします。使う前に、Anthropic と OpenAI の利用規約と利用ポリシーの最新の内容を自分で確認し、自分の使い方がそれに沿っていることを確かめてください。規約に沿って使う責任は、利用者にあります。
+
 ## クレジット
 
 次のソフトウェアを使っています。
 
 - [Claude Code](https://claude.com/claude-code)
+- [Codex](https://github.com/openai/codex)
 - [mitmproxy](https://mitmproxy.org/)
 - [NixOS](https://nixos.org/)
 - [OpenTofu](https://opentofu.org/)
@@ -113,4 +118,4 @@ $ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before
 
 ## ライセンス
 
-ライセンスのファイルは、まだ置いていません。
+[MIT License](LICENSE)
