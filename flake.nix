@@ -33,6 +33,19 @@
             ./nix/ec2.nix
           ];
         };
+
+      # 検証のスクリプトは、手元の Mac からも実行する。
+      devSystems = [
+        system
+        "aarch64-darwin"
+      ];
+      dev = nixpkgs.lib.genAttrs devSystems (
+        devSystem:
+        import ./nix/dev.nix {
+          pkgs = nixpkgs.legacyPackages.${devSystem};
+          claudeCode = claude-code.packages.${devSystem}.claude-code;
+        }
+      );
     in
     {
       nixosConfigurations = {
@@ -47,16 +60,21 @@
         proxy-image = self.nixosConfigurations.proxy.config.system.build.images.amazon;
       };
 
-      checks.${system} = {
-        box = self.nixosConfigurations.box.config.system.build.toplevel;
-        proxy = self.nixosConfigurations.proxy.config.system.build.toplevel;
-        # プロキシと Agent Box を仮想マシンで動かし、指示から答えまでを通しで確かめる。
-        e2e = pkgs.testers.runNixOSTest (
-          import ./nix/tests/e2e.nix {
-            inherit pkgs;
-            claudeCode = claude-code.packages.${system}.claude-code;
-          }
-        );
+      devShells = nixpkgs.lib.mapAttrs (_: d: { default = d.shell; }) dev;
+
+      checks = nixpkgs.lib.mapAttrs (_: d: { unit-tests = d.unit-tests; }) dev // {
+        ${system} = {
+          unit-tests = dev.${system}.unit-tests;
+          box = self.nixosConfigurations.box.config.system.build.toplevel;
+          proxy = self.nixosConfigurations.proxy.config.system.build.toplevel;
+          # プロキシと Agent Box を仮想マシンで動かし、指示から答えまでを通しで確かめる。
+          e2e = pkgs.testers.runNixOSTest (
+            import ./nix/tests/e2e.nix {
+              inherit pkgs;
+              claudeCode = claude-code.packages.${system}.claude-code;
+            }
+          );
+        };
       };
     };
 }

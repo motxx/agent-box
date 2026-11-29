@@ -7,7 +7,7 @@
 - **AWS アカウント**：エージェント専用のものを勧めます。EC2 は x86_64 を使います。
 - **Claude のサブスクリプション**：`claude setup-token` で、トークンを発行します。
 - **GitHub のリポジトリ**：このリポジトリの複製。マシンイメージを、GitHub Actions で作ります。
-- **手元の道具**：AWS CLI v2、[OpenTofu](https://opentofu.org/)（または Nix）、`gh`、`jq`、Python 3.11 以上。
+- **手元の道具**：AWS CLI v2、[OpenTofu](https://opentofu.org/)、`gh`、`jq`、Python 3.11 以上。[Nix](https://nixos.org/) があれば、`nix develop` でまとめて入ります。
 
 ```sh
 aws sts get-caller-identity   # 使うアカウントに入れていることを確かめる

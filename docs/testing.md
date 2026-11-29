@@ -1,11 +1,11 @@
 # テスト
 
 ```sh
-python3 -m unittest                                           # 状態管理とプロキシのテスト
+nix build .#checks.x86_64-linux.unit-tests --print-build-logs # 状態管理とプロキシのテスト
 nix build .#checks.x86_64-linux.e2e --print-build-logs        # 仮想マシンでの通しのテスト
 ```
 
-状態管理のテストは、`python3`（3.11 以上）だけで動きます。AWS に触る部分とプロキシのテストには、`boto3`、`moto`、`mitmproxy` が要ります。仮想マシンのテストとマシンイメージの作成には、Linux (x86_64) と KVM が要ります。ふだんは GitHub Actions で動かします。
+状態管理とプロキシのテストは、Mac (Apple シリコン) でも動きます。`x86_64-linux` を `aarch64-darwin` に読み替えます。テストを直しながら繰り返し動かすときは、`nix develop` で開発用のシェルに入り、`python3 -m unittest` を実行します。このシェルには、`boto3`、`moto`、`mitmproxy` が、プロキシのイメージと同じ版で入っています。仮想マシンのテストとマシンイメージの作成には、Linux (x86_64) と KVM が要ります。ふだんは GitHub Actions で動かします。
 
 | 確かめること | 方法 | 場所 |
 |---|---|---|
@@ -20,7 +20,7 @@ nix build .#checks.x86_64-linux.e2e --print-build-logs        # 仮想マシン�
 
 ## 手元での検証
 
-本物の Anthropic の API を使う検証です。`mitmdump`（mitmproxy）と `claude`（Claude Code）が要ります。
+本物の Anthropic の API を使う検証です。`mitmdump`（mitmproxy）と `claude`（Claude Code）が要ります。どちらも、`nix develop` のシェルに入っています。
 
 ```sh
 claude setup-token                                            # トークンを発行する

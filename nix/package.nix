@@ -17,6 +17,6 @@ python3Packages.buildPythonPackage {
   build-system = [ python3Packages.setuptools ];
   dependencies = [ python3Packages.boto3 ];
 
-  # テストは、リポジトリで python3 -m unittest として実行する。
+  # テストは、flake の check (unit-tests) で実行する。
   doCheck = false;
 }

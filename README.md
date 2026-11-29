@@ -53,7 +53,7 @@
 
 ## 使い方
 
-エージェント専用の AWS アカウント、Claude のサブスクリプション、このリポジトリの複製が要ります。手元には、[AWS CLI v2](https://aws.amazon.com/cli/)、[OpenTofu](https://opentofu.org/)（または [Nix](https://nixos.org/)）、[gh](https://cli.github.com/)、`jq`、Python 3.11 以上を用意します。
+エージェント専用の AWS アカウント、Claude のサブスクリプション、このリポジトリの複製が要ります。手元には、[AWS CLI v2](https://aws.amazon.com/cli/)、[OpenTofu](https://opentofu.org/)、[gh](https://cli.github.com/)、`jq`、Python 3.11 以上を用意します。[Nix](https://nixos.org/) があれば、`nix develop` でまとめて入ります。
 
 ```bash
 # 本物のトークンを、Parameter Store に登録する（入力した文字は表示されない）

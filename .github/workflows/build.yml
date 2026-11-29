@@ -27,11 +27,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: pip install boto3 mitmproxy "moto[server,sqs,dynamodb,ec2,ssm,sts,logs]"
-      - run: python -m unittest -v
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - run: nix build ".#checks.x86_64-linux.unit-tests" --print-build-logs
 
   model:
     name: 状態管理のモデルの検査
