@@ -1,6 +1,7 @@
 """手元から指示を入れ、答えを受け取るコマンド。
 
   python3 -m agentbox.cli send "指示の文章"              新しいセッションを始める
+  python3 -m agentbox.cli send -p <定型> "指示の文章"    定型を指定して、新しいセッションを始める
   python3 -m agentbox.cli send -s <セッション> "指示"    既存のセッションに指示する
   python3 -m agentbox.cli watch                          答えを待って表示する
 
@@ -17,16 +18,18 @@ import uuid
 
 import boto3
 
-from .aws import check_session, encode_inbox_event
+from .aws import check_preset, check_session, encode_inbox_event
 from .ports import EventKind, InboxEvent
 
 
-def send(session: str | None, text: str) -> str:
+def send(session: str | None, text: str, preset: str = "") -> str:
+    """指示を入れる。定型が効くのは、セッションの最初の指示だけ。"""
     session = check_session(session or uuid.uuid4().hex[:12])
     event_id = str(uuid.uuid4())
     boto3.client("sqs").send_message(
         QueueUrl=os.environ["AGENTBOX_INBOX_URL"],
-        MessageBody=encode_inbox_event(InboxEvent(EventKind.INSTRUCTION, session, event_id, text)),
+        MessageBody=encode_inbox_event(InboxEvent(EventKind.INSTRUCTION, session, event_id, text, check_preset(preset))
+        ),
         MessageGroupId=session,
         MessageDeduplicationId=event_id,
     )
@@ -53,13 +56,14 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     send_parser = commands.add_parser("send")
     send_parser.add_argument("-s", "--session")
+    send_parser.add_argument("-p", "--preset", default="")
     send_parser.add_argument("text")
     watch_parser = commands.add_parser("watch")
     watch_parser.add_argument("--once", action="store_true")
     options = parser.parse_args(argv)
 
     if options.command == "send":
-        print(send(options.session, options.text))
+        print(send(options.session, options.text, options.preset))
     else:
         watch(options.once)
     return 0

@@ -22,6 +22,7 @@ let
   awsHosts = map (service: "${service}.${region}.amazonaws.com") [
     "dynamodb"
     "ec2"
+    "logs"
     "sqs"
     "ssm"
     "sts"
@@ -55,10 +56,26 @@ let
         service = "ec2";
         role = "box";
       }
+      # ロールを固定しない宛先。Agent Box が、プロファイルで選ぶ。
+      {
+        host = "logs.${region}.amazonaws.com";
+        signer = "aws";
+        service = "logs";
+      }
     ];
     passthrough = [ ];
     aws = {
       inherit region;
+      presets.default = [ "dev" ];
+      default_preset = "default";
+      roles.dev = {
+        arn = "arn:aws:iam::${account}:role/agentbox-dev";
+        services = [ "logs" ];
+      };
+      roles.prod = {
+        arn = "arn:aws:iam::${account}:role/agentbox-prod";
+        services = [ "logs" ];
+      };
       roles.box = {
         arn = boxRole;
         session_policy = {
@@ -349,6 +366,24 @@ in
         }, resigned
         assert "${placeholder}" not in flows, flows
         assert "${realToken}" not in flows, flows
+
+    with subtest("ほかのロールは、プロファイルで選ぶ。定型にないロールは、使えない"):
+        box.succeed("grep -qxF '[profile dev]' /run/agentbox/aws-config")
+        box.fail("grep -qF prod /run/agentbox/aws-config")
+        box.succeed("grep -qx AWS_CONFIG_FILE=/run/agentbox/aws-config /run/agentbox/env")
+        in_box = "set -a; . /run/agentbox/env; set +a; "
+        box.succeed(in_box + "aws --profile dev logs create-log-group --log-group-name /demo/app")
+        groups = box.succeed(
+            in_box + "aws --profile dev logs describe-log-groups --query 'logGroups[].logGroupName' --output text"
+        )
+        assert "/demo/app" in groups, groups
+        # プロファイルを選ばない要求と、定型にないロールは、プロキシが通さない。
+        box.fail(in_box + "aws logs describe-log-groups")
+        box.fail(in_box + "AWS_ACCESS_KEY_ID=agentbox-prod aws logs describe-log-groups")
+        flows = proxy.succeed("cat /var/lib/agentbox-proxy/flows.jsonl")
+        chosen = [r for r in map(json.loads, flows.splitlines()) if r.get("role") == "dev"]
+        assert {(r["session"], r["service"]) for r in chosen} == {(SESSION, "logs")}, chosen
+        assert "role prod is not available in this session" in flows, flows
 
     with subtest("許可していない宛先は、拒否される"):
         for url in ["https://example.com", "https://ssm.${region}.amazonaws.com"]:

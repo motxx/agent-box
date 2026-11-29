@@ -4,7 +4,8 @@
 1. 宛先の制限: 規則ファイルにない宛先への通信を 403 で拒否します。
 2. 認証情報の付け足し: 宛先ごとに決めた付け方で、本物の認証情報を付けます。
    Agent Box が持つのは、仮の値だけです。付け方は agentbox_signers.py にあります。
-3. 証明書の配布: プロキシの証明書 (公開してよい部分) を、Agent Box に渡します。
+3. 起動時の情報の配布: プロキシの証明書 (公開してよい部分) と、そのセッションで使える
+   ロールの別名を、Agent Box に渡します。
 4. 記録: リクエストごとに、宛先・パス・ヘッダー名・応答の状態コードを JSON Lines 形式で
    書き出します。AWS への要求は、セッション・ロール・サービス・操作の名前も書きます。
    認証情報の値と本文は記録しません。
@@ -42,9 +43,10 @@ from agentbox_signers import SIGNERS, Refused, RulesError
 # 値を記録してよいヘッダー。認証情報を含まず、挙動の比較に必要なものだけです。
 LOGGED_HEADER_VALUES = ("anthropic-beta", "anthropic-version", "user-agent", "x-app")
 
-# プロキシの証明書を配る、仮のホスト名。外には問い合わせません。
+# プロキシが Agent Box に情報を配る、仮のホスト名。外には問い合わせません。
 CA_HOST = "ca.agentbox.internal"
 CA_PATH = "/ca.pem"
+PROFILES_PATH = "/aws-profiles"
 
 _RULE_KEYS = {"mode", "destinations", "passthrough", "aws"}
 
@@ -131,6 +133,15 @@ class AgentBoxProxy:
         with open(path, "rb") as f:
             return f.read()
 
+    async def _profiles(self, client_ip: str) -> http.Response:
+        """送り元のセッションで使える、ロールの別名の一覧。"""
+        signer = self.signers.get("aws")
+        try:
+            body = await signer.profiles(client_ip) if signer else {"region": None, "profiles": []}
+        except Refused as refused:
+            return http.Response.make(refused.status, f"agent-box proxy: {refused}\n".encode())
+        return http.Response.make(200, json.dumps(body), {"content-type": "application/json"})
+
     # --- mitmproxy のフック ---------------------------------------------
 
     def http_connect(self, flow: http.HTTPFlow) -> None:
@@ -169,9 +180,11 @@ class AgentBoxProxy:
                 flow.response = http.Response.make(
                     200, self._ca_certificate(), {"content-type": "application/x-pem-file"}
                 )
+            elif request.method == "GET" and request.path == PROFILES_PATH:
+                flow.response = await self._profiles(client_ip)
             else:
                 flow.response = http.Response.make(404, b"agent-box proxy: not found\n")
-            self._record(**base, status=flow.response.status_code, served="ca")
+            self._record(**base, status=flow.response.status_code, served=request.path)
             return
 
         destination = self._destination(host)

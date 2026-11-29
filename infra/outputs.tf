@@ -22,6 +22,11 @@ output "token_parameter_name" {
   value       = var.token_parameter_name
 }
 
+output "proxy_role_arn" {
+  description = "プロキシのロール。ほかのアカウントに置くロールが、切り替え元として信頼する"
+  value       = aws_iam_role.proxy.arn
+}
+
 output "proxy_public_ip" {
   description = "プロキシが外に出るときのアドレス。プロキシを作り直しても変わらない"
   value       = aws_eip.proxy.public_ip

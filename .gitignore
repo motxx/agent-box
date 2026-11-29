@@ -13,6 +13,7 @@ verify/*/out/
 *.tfstate
 *.tfstate.*
 *.tfvars
+*.tfvars.json
 !example.tfvars
 
 # その他

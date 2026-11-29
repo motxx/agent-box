@@ -95,5 +95,21 @@ class ControlTest(unittest.TestCase):
         self.assertEqual((world.creates, world.queue), (0, []))
 
 
+    def test_preset_is_fixed_by_the_first_instruction(self):
+        world = World()
+        control.handle(InboxEvent(EventKind.INSTRUCTION, S, "e1", "hello", "readonly"), world, world, world)
+        self.assertEqual(world.records[S], SessionRecord(1, "e1", "readonly"))
+        self.assertEqual(world.created_with_preset, "readonly")
+
+        control.handle(InboxEvent(EventKind.INSTRUCTION, S, "e2", "again", "other"), world, world, world)
+        self.assertEqual(world.records[S], SessionRecord(2, "e2", "readonly"))
+
+    def test_box_created_later_by_the_patrol_gets_the_same_preset(self):
+        world = World()
+        world.records[S] = SessionRecord(1, "e1", "readonly")
+        control.handle(tick(), world, world, world)
+        self.assertEqual(world.created_with_preset, "readonly")
+
+
 if __name__ == "__main__":
     unittest.main()

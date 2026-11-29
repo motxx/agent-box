@@ -54,6 +54,9 @@ region       = "$region"
 proxy_ami_id = "$proxy_ami"
 box_ami_id   = "$box_ami"
 TFVARS
+if [ -f demo.auto.tfvars.json ]; then
+  echo "ほかのアカウントのロール: $(jq -r '.aws_roles | keys | join(", ")' demo.auto.tfvars.json) (demo.auto.tfvars.json から)"
+fi
 
 echo
 echo "## OpenTofu"

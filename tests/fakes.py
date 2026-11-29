@@ -83,8 +83,9 @@ class World:
     def describe(self, session: str) -> BoxState:
         return BoxState(self.status, self.tag_recv, self.tag_busy)
 
-    def create(self, session: str) -> None:
+    def create(self, session: str, preset: str = "") -> None:
         self.faults.point("compute.create:before")
+        self.created_with_preset = preset
         assert self.status is BoxStatus.NONE
         self.status = BoxStatus.RUNNING
         self.creates += 1

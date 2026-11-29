@@ -18,8 +18,10 @@ from .ports import (
 TAG_SESSION = "agentbox:session"
 TAG_RECV = "agentbox:recv"
 TAG_BUSY = "agentbox:busy"
+TAG_PRESET = "agentbox:preset"
 
 _SESSION_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,40}$")
+_PRESET_PATTERN = re.compile(r"^[a-z0-9-]{0,32}$")
 _MAX_ANSWER_BYTES = 200_000  # 待ち行列の1件の上限より小さくする
 
 
@@ -27,6 +29,13 @@ def check_session(session: str) -> str:
     if not _SESSION_PATTERN.match(session):
         raise ValueError(f"invalid session name: {session!r}")
     return session
+
+
+def check_preset(preset: str) -> str:
+    """定型の名前。空は、既定の定型。"""
+    if not _PRESET_PATTERN.match(preset):
+        raise ValueError(f"invalid preset name: {preset!r}")
+    return preset
 
 
 def queue_name(prefix: str, session: str) -> str:
@@ -43,6 +52,7 @@ def encode_inbox_event(event: InboxEvent) -> str:
             "session": event.session,
             "event_id": event.event_id,
             "text": event.text,
+            "preset": check_preset(event.preset),
         },
         ensure_ascii=False,
     )
@@ -55,6 +65,7 @@ def decode_inbox_event(body: str) -> InboxEvent:
         check_session(item["session"]),
         item.get("event_id", ""),
         item.get("text", ""),
+        check_preset(item.get("preset", "")),
     )
 
 
@@ -73,17 +84,21 @@ class DynamoSessionStore:
         item = response.get("Item")
         if not item:
             return SessionRecord()
-        return SessionRecord(int(item["last_sent"]["N"]), item["last_sent_id"]["S"])
+        return SessionRecord(
+            int(item["last_sent"]["N"]),
+            item["last_sent_id"]["S"],
+            item.get("preset", {}).get("S", ""),
+        )
 
     def put(self, session: str, record: SessionRecord) -> None:
-        self._client.put_item(
-            TableName=self._table,
-            Item={
-                "session": {"S": session},
-                "last_sent": {"N": str(record.last_sent)},
-                "last_sent_id": {"S": record.last_sent_id},
-            },
-        )
+        item = {
+            "session": {"S": session},
+            "last_sent": {"N": str(record.last_sent)},
+            "last_sent_id": {"S": record.last_sent_id},
+        }
+        if record.preset:
+            item["preset"] = {"S": record.preset}
+        self._client.put_item(TableName=self._table, Item=item)
 
     def sessions(self) -> list[str]:
         names: list[str] = []
@@ -122,6 +137,7 @@ class Ec2Compute:
     """Agent Box を、起動テンプレートから作る。
 
     セッションの名前は、EC2 の目印で渡す。Agent Box は、自分の目印から名前を読む。
+    定型も、目印で渡す。読むのはプロキシで、Agent Box は、この目印を書き換えられない。
     """
 
     def __init__(self, ec2_client, launch_template_id: str) -> None:
@@ -141,8 +157,10 @@ class Ec2Compute:
         }[instance["State"]["Name"]]
         return BoxState(status, int(tags.get(TAG_RECV, "0")), tags.get(TAG_BUSY) == "true")
 
-    def create(self, session: str) -> None:
+    def create(self, session: str, preset: str) -> None:
         tags = [{"Key": TAG_SESSION, "Value": session}, {"Key": "Name", "Value": f"agentbox-{session}"}]
+        if check_preset(preset):
+            tags.append({"Key": TAG_PRESET, "Value": preset})
         self._client.run_instances(
             LaunchTemplate={"LaunchTemplateId": self._launch_template_id},
             MinCount=1,

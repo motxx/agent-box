@@ -23,6 +23,16 @@ class BoxSetupTest(unittest.TestCase):
         self.assertEqual(env["AWS_SECRET_ACCESS_KEY"], "agent-box-placeholder")
         self.assertNotIn("AWS_SESSION_TOKEN", env)
 
+    def test_profiles_hold_only_placeholders_that_name_the_role(self):
+        text = box_setup.render_aws_config("ap-northeast-1", ["dev", "prod-readonly"])
+        self.assertIn("[profile dev]\nregion = ap-northeast-1\naws_access_key_id = agentbox-dev\n", text)
+        self.assertIn("[profile prod-readonly]", text)
+        self.assertEqual(text.count("aws_secret_access_key = agent-box-placeholder"), 2)
+        self.assertEqual(box_setup.render_aws_config("ap-northeast-1", []), "")
+        for bad in ("a b", "x]\n[default", ""):
+            with self.assertRaises(ValueError):
+                box_setup.render_aws_config("ap-northeast-1", [bad])
+
     def test_idle_time_comes_from_the_launch_settings(self):
         self.assertNotIn("AGENTBOX_IDLE_SECONDS", box_setup.render_env(CONFIG, "abc123", "/run"))
         env = box_setup.render_env({**CONFIG, "idle_seconds": 300}, "abc123", "/run")

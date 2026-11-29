@@ -33,7 +33,9 @@ def handle(
     if event.kind is EventKind.INSTRUCTION and record.last_sent_id != event.event_id:
         seq = record.last_sent + 1
         sender.send(event.session, Instruction(seq, event.event_id, event.text))
-        record = SessionRecord(last_sent=seq, last_sent_id=event.event_id)
+        # 定型は、セッションの最初の指示で決まる。その後の指示では、変えない。
+        preset = record.preset if record.last_sent else event.preset
+        record = SessionRecord(last_sent=seq, last_sent_id=event.event_id, preset=preset)
         store.put(event.session, record)
 
     _wake_if_needed(event.session, record, compute)
@@ -44,7 +46,7 @@ def _wake_if_needed(session: str, record: SessionRecord, compute: Compute) -> No
     if not (record.last_sent > box.recv or box.busy):
         return
     if box.status is BoxStatus.NONE:
-        compute.create(session)
+        compute.create(session, record.preset)
     elif box.status is BoxStatus.STOPPED:
         compute.start(session)
     # 起動中、稼働中は何もしない。停止の途中は、次の見回りで起こす。

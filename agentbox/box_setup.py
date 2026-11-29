@@ -22,6 +22,7 @@ idle_seconds は省けます。省くと、中継の既定の値を使います�
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -33,6 +34,10 @@ PLACEHOLDER = "agent-box-placeholder"
 
 # プロキシが、自分の証明書を配る場所。プロキシの中だけで通じる、仮のホスト名。
 PROXY_CA_URL = "http://ca.agentbox.internal/ca.pem"
+# プロキシが、このセッションで使えるロールの別名を知らせる場所。
+PROXY_PROFILES_URL = "http://ca.agentbox.internal/aws-profiles"
+
+_PROFILE = re.compile(r"^[a-z0-9-]{1,32}$")
 
 
 def render_env(config: dict, session: str, run_dir: str) -> dict[str, str]:
@@ -60,6 +65,8 @@ def render_env(config: dict, session: str, run_dir: str) -> dict[str, str]:
         "GIT_SSL_CAINFO": bundle,
         "REQUESTS_CA_BUNDLE": bundle,
         "AWS_CA_BUNDLE": bundle,
+        # ロールごとのプロファイル。中身は、仮の認証情報だけ。
+        "AWS_CONFIG_FILE": f"{run_dir}/aws-config",
         # 仮の値。プロキシが、本物の値に差し替える。AWS への要求は、プロキシが署名し直す。
         "CLAUDE_CODE_OAUTH_TOKEN": PLACEHOLDER,
         "AWS_ACCESS_KEY_ID": PLACEHOLDER,
@@ -105,6 +112,43 @@ def fetch_proxy_ca(config: dict, attempts: int = 60, delay: float = 5) -> str:
     raise RuntimeError(f"could not fetch the proxy certificate: {last_error!r}")
 
 
+def render_aws_config(region: str, profiles: list[str]) -> str:
+    """AWS CLI と SDK のプロファイル。ロールの別名ごとに1つ。
+
+    認証情報は、仮の値。アクセスキーの欄に、ロールの別名を入れる。プロキシが別名を読み、
+    そのロールの本物の認証情報で署名し直す。
+    """
+    lines = []
+    for name in profiles:
+        if not _PROFILE.match(name):
+            raise ValueError(f"invalid profile name: {name!r}")
+        lines += [
+            f"[profile {name}]",
+            f"region = {region}",
+            f"aws_access_key_id = agentbox-{name}",
+            f"aws_secret_access_key = {PLACEHOLDER}",
+            "",
+        ]
+    return "\n".join(lines)
+
+
+def fetch_profiles(config: dict, attempts: int = 10, delay: float = 3) -> list[str]:
+    """このセッションで使えるロールの別名を、プロキシから受け取る。"""
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": config["proxy_url"]})
+    )
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(delay)
+        try:
+            answer = json.loads(opener.open(PROXY_PROFILES_URL, timeout=20).read())
+            return [str(name) for name in answer.get("profiles", [])]
+        except Exception as error:  # 起動の直後は、プロキシが送り元を特定できないことがある
+            last_error = error
+    raise RuntimeError(f"could not fetch the profiles: {last_error!r}")
+
+
 def main() -> int:
     run_dir = Path(os.environ.get("AGENTBOX_RUN_DIR", "/run/agentbox"))
     system_cas = Path(os.environ.get("AGENTBOX_SYSTEM_CAS", "/etc/ssl/certs/ca-certificates.crt"))
@@ -116,6 +160,7 @@ def main() -> int:
     ca = fetch_proxy_ca(config)
     (run_dir / "proxy-ca.pem").write_text(ca)
     (run_dir / "ca-bundle.crt").write_text(system_cas.read_text() + "\n" + ca)
+    (run_dir / "aws-config").write_text(render_aws_config(config["region"], fetch_profiles(config)))
     (run_dir / "env").write_text(format_env_file(render_env(config, session, str(run_dir))))
     return 0
 

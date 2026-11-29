@@ -48,12 +48,19 @@ def rules(vpc_id: str) -> dict:
         "destinations": [
             {"host": f"sqs.{REGION}.amazonaws.com", "signer": "aws", "service": "sqs", "role": "box"},
             {"host": f"ec2.{REGION}.amazonaws.com", "signer": "aws", "service": "ec2", "role": "box"},
+            {"host": f"logs.{REGION}.amazonaws.com", "signer": "aws", "service": "logs"},
         ],
         "passthrough": [],
         "aws": {
             "region": REGION,
             "vpc_id": vpc_id,
-            "roles": {"box": {"arn": f"arn:aws:iam::{ACCOUNT}:role/agentbox-box"}},
+            "presets": {"default": ["dev"]},
+            "default_preset": "default",
+            "roles": {
+                "box": {"arn": f"arn:aws:iam::{ACCOUNT}:role/agentbox-box"},
+                "dev": {"arn": f"arn:aws:iam::{ACCOUNT}:role/agentbox-dev", "services": ["logs"]},
+                "prod": {"arn": f"arn:aws:iam::{ACCOUNT}:role/agentbox-prod", "services": ["logs"]},
+            },
         },
     }
 
@@ -187,6 +194,42 @@ class ProxyProcessTest(unittest.TestCase):
                          ("ec2", "StopInstances", "s1", 200)):
             self.assertIn(expected, operations)
         self.assertNotIn(box_setup.PLACEHOLDER, self.log.read_text())
+
+    def test_profiles_from_the_proxy_select_roles_within_the_preset(self):
+        config = {"proxy_url": self.proxy_url}
+        profiles = box_setup.fetch_profiles(config, attempts=1)
+        self.assertEqual(profiles, ["dev"])
+        aws_config = self.work / "aws-config"
+        aws_config.write_text(box_setup.render_aws_config(REGION, profiles + ["prod"]))
+
+        def logs(profile):
+            session = boto3.Session(profile_name=profile)
+            return session.client(
+                "logs", verify=str(self.ca),
+                config=Config(proxies={"https": self.proxy_url}, retries={"max_attempts": 1}),
+            )
+
+        # Agent Box の中と同じく、環境変数にも仮の認証情報がある。プロファイルの指定が優先される。
+        box_env = {
+            "AWS_CONFIG_FILE": str(aws_config),
+            "AWS_ACCESS_KEY_ID": box_setup.PLACEHOLDER,
+            "AWS_SECRET_ACCESS_KEY": box_setup.PLACEHOLDER,
+        }
+        with mock.patch.dict(os.environ, box_env):
+            logs("dev").create_log_group(logGroupName="/demo/app")
+            names = [g["logGroupName"] for g in logs("dev").describe_log_groups()["logGroups"]]
+            self.assertEqual(names, ["/demo/app"])
+            # 定型にないロールと、プロファイルを選ばない要求は、通らない。
+            with self.assertRaises(Exception) as caught:
+                logs("prod").describe_log_groups()
+            self.assertIn("role prod is not available in this session", str(caught.exception))
+            with self.assertRaises(Exception) as caught:
+                self.client("logs").describe_log_groups()
+            self.assertIn("aws --profile", str(caught.exception))
+
+        resigned = [(r["role"], r["service"], r["operation"]) for r in self.records() if r.get("resigned")]
+        self.assertIn(("dev", "logs", "CreateLogGroup"), resigned)
+        self.assertNotIn("prod", [role for role, _, _ in resigned])
 
     def test_destinations_outside_the_rules_are_blocked(self):
         calls = {"sts": "get_caller_identity", "ssm": "describe_parameters",

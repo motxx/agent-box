@@ -21,6 +21,7 @@ class InboxEvent:
     session: str
     event_id: str = ""
     text: str = ""
+    preset: str = ""  # 定型。セッションの最初の指示でだけ意味を持つ。空は、既定の定型
 
 
 @dataclass(frozen=True)
@@ -34,10 +35,11 @@ class Instruction:
 
 @dataclass(frozen=True)
 class SessionRecord:
-    """管理の記録。最後に送った指示の番号と識別子。"""
+    """管理の記録。最後に送った指示の番号と識別子。定型は、最初の指示で決まり、変わらない。"""
 
     last_sent: int = 0
     last_sent_id: str = ""
+    preset: str = ""
 
 
 class BoxStatus(Enum):
@@ -68,7 +70,7 @@ class InstructionSender(Protocol):
 
 class Compute(Protocol):
     def describe(self, session: str) -> BoxState: ...
-    def create(self, session: str) -> None: ...
+    def create(self, session: str, preset: str) -> None: ...
     def start(self, session: str) -> None: ...
 
 

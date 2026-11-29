@@ -28,10 +28,14 @@ ACCOUNT = "123456789012"
 ROLE_ARN = f"arn:aws:iam::{ACCOUNT}:role/agentbox-box"
 BOX_IP = "10.90.1.25"
 SQS_HOST = f"sqs.{REGION}.amazonaws.com"
+LOGS_HOST = f"logs.{REGION}.amazonaws.com"
+S3_HOST = f"s3.{REGION}.amazonaws.com"
+DEV_ARN = "arn:aws:iam::111111111111:role/agentbox-dev"
+PROD_ARN = "arn:aws:iam::222222222222:role/agentbox-prod-readonly"
 PLACEHOLDER = "agent-box-placeholder"
 REAL_TOKEN = "real-token-for-test"
 AUTH = (
-    "AWS4-HMAC-SHA256 Credential=agent-box-placeholder/20261129/{region}/{service}/aws4_request, "
+    "AWS4-HMAC-SHA256 Credential={key}/20261129/{region}/{service}/aws4_request, "
     "SignedHeaders=host;x-amz-date, Signature=" + "0" * 64
 )
 
@@ -50,12 +54,19 @@ def rules(vpc_id=None):
             },
             {"host": SQS_HOST, "signer": "aws", "service": "sqs", "role": "box"},
             {"host": "plain.example.com"},
+            {"host": LOGS_HOST, "signer": "aws", "service": "logs"},
+            {"host": S3_HOST, "signer": "aws", "service": "s3"},
+            {"host": "*." + S3_HOST, "signer": "aws", "service": "s3"},
         ],
         "passthrough": [],
         "aws": {
             "region": REGION,
             "vpc_id": vpc_id,
+            "presets": {"default": ["dev", "prod"], "readonly": ["prod"]},
+            "default_preset": "default",
             "roles": {
+                "dev": {"arn": DEV_ARN, "services": ["logs", "s3"], "s3_buckets": ["dev-data"]},
+                "prod": {"arn": PROD_ARN, "services": ["logs"]},
                 "box": {
                     "arn": ROLE_ARN,
                     "session_policy": {
@@ -126,8 +137,10 @@ class ProxyTest(unittest.TestCase):
         self.addon.log_path = self.log.name
         self.addon.apply_rules(rules(self.vpc))
 
-    def box(self, session="s1", ip=BOX_IP, subnet=None):
+    def box(self, session="s1", ip=BOX_IP, subnet=None, preset=None):
         tags = [{"Key": "agentbox:session", "Value": session}] if session else []
+        if preset:
+            tags.append({"Key": "agentbox:preset", "Value": preset})
         arguments = {"TagSpecifications": [{"ResourceType": "instance", "Tags": tags}]} if tags else {}
         return self.ec2.run_instances(
             ImageId=self.image, MinCount=1, MaxCount=1, SubnetId=subnet or self.subnet,
@@ -143,7 +156,7 @@ class ProxyTest(unittest.TestCase):
 
     def signed_request(self, **kwargs):
         headers = {
-            "authorization": AUTH.format(region=REGION, service="sqs"),
+            "authorization": AUTH.format(key=PLACEHOLDER, region=REGION, service="sqs"),
             "x-amz-date": "20261129T000000Z",
             "x-amz-security-token": "token-from-the-box",
             "x-amz-target": "AmazonSQS.ReceiveMessage",
@@ -259,7 +272,7 @@ class ProxyTest(unittest.TestCase):
         self.box("s1")
         for region, service in ((REGION, "iam"), ("eu-west-1", "sqs")):
             flow = self.run_request(self.signed_request(
-                headers={"authorization": AUTH.format(region=region, service=service)}))
+                headers={"authorization": AUTH.format(key=PLACEHOLDER, region=region, service=service)}))
             self.assert_refused(flow, contains="is not allowed")
 
     def test_credentials_are_not_added_to_plaintext_or_other_ports(self):
@@ -308,6 +321,109 @@ class ProxyTest(unittest.TestCase):
         for name in ("content-encoding", "transfer-encoding", "x-amz-trailer",
                      "x-amz-decoded-content-length"):
             self.assertNotIn(name, flow.request.headers)
+
+    # --- ロールの選択 -----------------------------------------------------
+
+    def chosen_request(self, alias, host=LOGS_HOST, service="logs", **kwargs):
+        key = f"agentbox-{alias}" if alias else PLACEHOLDER
+        headers = {
+            "authorization": AUTH.format(key=key, region=REGION, service=service),
+            "x-amz-date": "20261129T000000Z",
+            "x-amz-target": "Logs_20140328.FilterLogEvents",
+            "content-type": "application/x-amz-json-1.1",
+        }
+        return request_flow(host, headers=headers, **kwargs)
+
+    def capture_assume_role(self):
+        captured = []
+        client = agentbox_aws._aws_client("sts", REGION)
+        original = client.assume_role
+
+        def assume_role(**arguments):
+            captured.append(arguments)
+            return original(**arguments)
+
+        client.assume_role = assume_role
+        self.addon.signers["aws"]._credentials._client = client
+        return captured
+
+    def test_profile_selects_the_role_within_the_sessions_preset(self):
+        self.box("s1")
+        captured = self.capture_assume_role()
+        dev = self.run_request(self.chosen_request("dev"))
+        prod = self.run_request(self.chosen_request("prod"))
+        self.assertIsNone(dev.response)
+        self.assertIsNone(prod.response)
+        self.assertEqual([c["RoleArn"] for c in captured], [DEV_ARN, PROD_ARN])
+        self.assertEqual({c["RoleSessionName"] for c in captured}, {"agentbox-s1"})
+        self.assertNotIn("Policy", captured[0])
+        self.assertEqual(dev.metadata["agentbox"]["role"], "dev")
+        self.assertNotEqual(dev.request.headers["x-amz-security-token"],
+                            prod.request.headers["x-amz-security-token"])
+
+    def test_role_outside_the_preset_is_refused(self):
+        self.box("s1", preset="readonly")
+        captured = self.capture_assume_role()
+        self.assert_refused(self.run_request(self.chosen_request("dev")),
+                            contains="role dev is not available in this session")
+        self.assertIsNone(self.run_request(self.chosen_request("prod")).response)
+        self.assertEqual([c["RoleArn"] for c in captured], [PROD_ARN])
+        self.assertEqual(self.records()[0]["session"], "s1")
+
+    def test_request_without_a_profile_cannot_choose_a_role(self):
+        self.box("s1")
+        self.assert_refused(self.run_request(self.chosen_request(None)), contains="aws --profile")
+
+    def test_role_fixed_to_a_destination_or_unknown_cannot_be_chosen(self):
+        self.box("s1")
+        for alias in ("box", "admin", "DEV", "dev/../prod"):
+            self.assert_refused(self.run_request(self.chosen_request(alias)))
+
+    def test_sender_with_an_undefined_preset_is_refused(self):
+        self.box("s1", preset="other")
+        self.assert_refused(self.run_request(self.chosen_request("prod")),
+                            contains="preset other is not defined")
+
+    def test_role_is_limited_to_its_services(self):
+        self.box("s1")
+        flow = self.run_request(self.chosen_request("prod", host="bucket." + S3_HOST, service="s3"))
+        self.assert_refused(flow, contains="service s3 is not allowed for role prod")
+
+    def test_s3_is_limited_to_the_buckets_of_the_role(self):
+        self.box("s1")
+        allowed = [
+            {"host": "dev-data." + S3_HOST, "path": "/key"},
+            {"host": S3_HOST, "path": "/dev-data/key?x=1"},
+            {"host": S3_HOST, "path": "/dev-data"},
+        ]
+        refused = [
+            {"host": "other." + S3_HOST, "path": "/key"},
+            {"host": "dev-data.evil." + S3_HOST, "path": "/key"},
+            {"host": S3_HOST, "path": "/other/dev-data"},
+            {"host": S3_HOST, "path": "/"},
+            {"host": S3_HOST, "path": "/dev%2Ddata2/key"},
+        ]
+        for arguments in allowed:
+            flow = self.run_request(self.chosen_request("dev", service="s3", method="GET", **arguments))
+            self.assertIsNone(flow.response, arguments)
+        for arguments in refused:
+            flow = self.run_request(self.chosen_request("dev", service="s3", method="GET", **arguments))
+            self.assert_refused(flow, contains="S3 bucket is not allowed")
+
+    def test_proxy_tells_the_box_which_profiles_to_prepare(self):
+        self.box("s1")
+        self.box("s2", ip="10.90.1.26", preset="readonly")
+        for ip, expected in ((BOX_IP, ["dev", "prod"]), ("10.90.1.26", ["prod"])):
+            flow = self.run_request(request_flow(
+                agentbox_proxy.CA_HOST, scheme="http", port=80, path="/aws-profiles",
+                method="GET", client_ip=ip))
+            self.assertEqual(flow.response.status_code, 200)
+            self.assertEqual(json.loads(flow.response.get_text()),
+                             {"region": REGION, "profiles": expected})
+        unknown = self.run_request(request_flow(
+            agentbox_proxy.CA_HOST, scheme="http", port=80, path="/aws-profiles",
+            method="GET", client_ip="10.90.1.99"))
+        self.assertEqual(unknown.response.status_code, 403)
 
     # --- bearer ---------------------------------------------------------
 
@@ -421,6 +537,10 @@ class ProxyTest(unittest.TestCase):
             lambda r: r["destinations"][0].update(secret_env="X"),
             lambda r: r["aws"].pop("region"),
             lambda r: r["aws"]["roles"]["box"].pop("arn"),
+            lambda r: r["aws"]["presets"]["default"].append("box"),
+            lambda r: r["aws"]["presets"]["default"].append("missing"),
+            lambda r: r["aws"].update(default_preset="missing"),
+            lambda r: r["aws"]["roles"].update({"Bad Name": {"arn": DEV_ARN}}),
         ]
         for change in broken:
             candidate = rules()

@@ -25,9 +25,14 @@ from mitmproxy import http
 from agentbox_signers import Refused, RulesError, _uses
 
 TAG_SESSION = "agentbox:session"
+TAG_PRESET = "agentbox:preset"
+
+# 仮の認証情報のうち、ロールの別名を表すもの。"agentbox-dev" なら、別名は "dev"。
+ALIAS_PREFIX = "agentbox-"
 
 _SESSION = re.compile(r"^[A-Za-z0-9-]{1,40}$")
 _INSTANCE = re.compile(r"^i-[0-9a-f]{8,32}$")
+_NAME = re.compile(r"^[a-z0-9-]{1,32}$")
 _OPERATION = re.compile(r"^[A-Za-z0-9]{1,64}$")
 
 # 付いてきた署名から、署名の範囲 (日付、リージョン、サービス) を読む。
@@ -65,6 +70,7 @@ class Identity:
 
     instance_id: str
     session: str
+    preset: str = ""  # 空は、既定の定型
 
 
 class Identities:
@@ -109,9 +115,12 @@ class Identities:
         instance = instances[0]
         tags = {tag["Key"]: tag["Value"] for tag in instance.get("Tags", [])}
         session = tags.get(TAG_SESSION, "")
+        preset = tags.get(TAG_PRESET, "")
         if not _SESSION.match(session) or not _INSTANCE.match(instance["InstanceId"]):
             raise Refused("the sender is not a known Agent Box", instance=instance["InstanceId"])
-        return Identity(instance["InstanceId"], session)
+        if preset and not _NAME.match(preset):
+            raise Refused("the sender has an invalid preset", instance=instance["InstanceId"])
+        return Identity(instance["InstanceId"], session, preset)
 
 
 class RoleCredentials:
@@ -214,36 +223,86 @@ def operation_name(request: http.Request, body: bytes) -> str | None:
     return name if name and _OPERATION.match(name) else None
 
 
+def s3_bucket(host: str, path: str, region: str) -> str | None:
+    """S3 への要求が指すバケットの名前。バケットを指さない要求は None。"""
+    host = host.lower()
+    suffix = f".s3.{region}.amazonaws.com"
+    if host.endswith(suffix):
+        return host[: -len(suffix)] or None
+    if host == suffix[1:]:
+        first = path.split("?", 1)[0].lstrip("/").split("/", 1)[0]
+        return urllib.parse.unquote(first) or None
+    return None
+
+
 class AwsSigner:
     """AWS への要求を、プロキシが引き受けたロールの認証情報で署名し直す。
 
     宛先の項目:
       service  署名上のサービス名 (例: "sqs")。付いてきた署名の範囲と一致しない要求は通さない
-      role     使うロール。規則ファイルの aws.roles の名前
+      role     使うロール。規則ファイルの aws.roles の名前。省くと、要求に付いてきた仮の
+               認証情報から、ロールの別名を読む ("agentbox-dev" なら "dev")。その別名が、
+               送り元のセッションの定型に入っているときだけ、使う
       region   リージョン。省くと aws.region
 
     規則ファイルの aws の項目:
-      region   リージョン
-      vpc_id   Agent Box を置くネットワーク。送り元の特定を、この中に限る
-      roles    名前から、{"arn": ..., "session_policy": {...}} への対応
+      region          リージョン
+      vpc_id          Agent Box を置くネットワーク。送り元の特定を、この中に限る
+      roles           別名から、次の項目への対応
+                        arn             引き受けるロール
+                        session_policy  引き受けるときに重ねる権限 (省略可)
+                        services        このロールで使えるサービス (省くと、制限しない)
+                        s3_buckets      このロールで使える S3 のバケット (省くと、S3 は使えない)
+      presets         定型の名前から、使えるロールの別名の一覧への対応
+      default_preset  定型を指定しないセッションに使う定型
+
+    定型は、送り元の EC2 の目印 (agentbox:preset) から読む。
     """
 
     def __init__(self, rules: dict) -> None:
         settings = rules.get("aws", {})
         self._region = settings.get("region")
         self._roles = settings.get("roles", {})
+        self._presets = settings.get("presets", {})
+        self._default_preset = settings.get("default_preset", "")
         if not self._region:
             raise RulesError("aws destinations need aws.region")
+        # 宛先に固定したロールは、別名では選べない。
+        self._fixed = {d["role"] for d in _uses(rules, "aws") if "role" in d}
         for destination in _uses(rules, "aws"):
             if not destination.get("service"):
                 raise RulesError(f"{destination['host']}: aws needs service")
-            if destination.get("role") not in self._roles:
-                raise RulesError(f"{destination['host']}: unknown role {destination.get('role')!r}")
+            if "role" in destination and destination["role"] not in self._roles:
+                raise RulesError(f"{destination['host']}: unknown role {destination['role']!r}")
         for name, role in self._roles.items():
+            if not _NAME.match(name):
+                raise RulesError(f"aws.roles: invalid name {name!r}")
             if not str(role.get("arn", "")).startswith("arn:"):
                 raise RulesError(f"aws.roles.{name}: arn is missing")
+        for name, aliases in self._presets.items():
+            if not _NAME.match(name):
+                raise RulesError(f"aws.presets: invalid name {name!r}")
+            for alias in aliases:
+                if alias not in self._roles or alias in self._fixed:
+                    raise RulesError(f"aws.presets.{name}: {alias!r} cannot be chosen")
+        if self._default_preset and self._default_preset not in self._presets:
+            raise RulesError(f"aws.default_preset: unknown preset {self._default_preset!r}")
         self._identities = Identities(self._region, settings.get("vpc_id"))
         self._credentials = RoleCredentials(self._region, self._roles)
+
+    def _aliases(self, identity: Identity) -> list[str]:
+        """送り元のセッションが、別名で選べるロール。"""
+        preset = identity.preset or self._default_preset
+        if not preset:
+            return []
+        if preset not in self._presets:
+            raise Refused(f"preset {preset} is not defined", session=identity.session)
+        return self._presets[preset]
+
+    async def profiles(self, client_ip: str) -> dict:
+        """送り元の Agent Box に用意させるプロファイル。秘密の情報は含めない。"""
+        identity = await asyncio.to_thread(self._identities.lookup, client_ip)
+        return {"region": self._region, "profiles": self._aliases(identity)}
 
     async def sign(self, flow: http.HTTPFlow, destination: dict, client_ip: str) -> dict:
         request = flow.request
@@ -256,24 +315,38 @@ class AwsSigner:
         match = _SCOPE.match(request.headers.get("authorization", ""))
         if match is None:
             raise Refused("request is not signed with AWS Signature Version 4")
-        _, incoming_region, incoming_service = match.groups()
+        access_key, incoming_region, incoming_service = match.groups()
         if incoming_region != region:
             raise Refused(f"region {incoming_region} is not allowed for this destination")
         if incoming_service != service:
             raise Refused(f"service {incoming_service} is not allowed for this destination")
+        chosen = "role" not in destination
+        if chosen:
+            alias = access_key.removeprefix(ALIAS_PREFIX)
+            if alias == access_key or not _NAME.match(alias):
+                raise Refused("choose a role with an AWS profile (aws --profile <name>)")
+        else:
+            alias = destination["role"]
 
         identity = await asyncio.to_thread(self._identities.lookup, client_ip)
         fields = {
             "session": identity.session,
             "instance": identity.instance_id,
-            "role": destination["role"],
+            "role": alias,
             "service": service,
             "region": region,
         }
         try:
-            credentials = await asyncio.to_thread(
-                self._credentials.get, destination["role"], identity
-            )
+            if chosen and alias not in self._aliases(identity):
+                raise Refused(f"role {alias} is not available in this session")
+            role = self._roles[alias]
+            if "services" in role and service not in role["services"]:
+                raise Refused(f"service {service} is not allowed for role {alias}")
+            if service == "s3":
+                bucket = s3_bucket(request.pretty_host, request.path, region)
+                if bucket is None or bucket not in role.get("s3_buckets", []):
+                    raise Refused(f"this S3 bucket is not allowed for role {alias}")
+            credentials = await asyncio.to_thread(self._credentials.get, alias, identity)
             body = self._prepare_body(request)
         except Refused as refused:
             refused.fields = {**fields, **refused.fields}

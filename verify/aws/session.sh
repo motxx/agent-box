@@ -4,6 +4,7 @@
 #
 # 使い方:
 #   AWS_PROFILE=<名前> bash verify/aws/session.sh new "指示"   # 新しいセッションを始めて、答えを待つ
+#   AGENTBOX_PRESET=<定型> ... session.sh new "指示"           # 定型を指定して始める (省くと、既定の定型)
 #   AWS_PROFILE=<名前> bash verify/aws/session.sh say "指示"   # 同じセッションに指示して、答えを待つ
 #   AWS_PROFILE=<名前> bash verify/aws/session.sh status       # いまの状態を表示する
 #
@@ -108,7 +109,8 @@ PY
 fi
 
 if [ "$command" = new ]; then
-  session=$("$python" -m agentbox.cli send "$text")
+  session=$("$python" -m agentbox.cli send ${AGENTBOX_PRESET:+-p "$AGENTBOX_PRESET"} "$text")
+  [ -z "${AGENTBOX_PRESET:-}" ] || echo "定型: $AGENTBOX_PRESET"
   echo "$session" > "$out/session"
 else
   [ -f "$out/session" ] || { echo "先に new でセッションを始めてください" >&2; exit 1; }

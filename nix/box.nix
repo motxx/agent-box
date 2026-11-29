@@ -60,6 +60,10 @@ in
       report it instead.
     - Credentials in this environment are placeholders. The proxy replaces them with real ones.
       Do not try to obtain real credentials.
+    - To use AWS, pick a role with a profile: `aws --profile <name> ...`. List the profiles
+      available in this session with `aws configure list-profiles`. Each profile is a role in
+      another AWS account with limited permissions. Without a profile, AWS calls are refused.
+      Only some services, S3 buckets, and the region of this machine are reachable.
   '';
 
   # 起動時に1回、設定と証明書を用意する。

@@ -13,6 +13,17 @@ locals {
   # Agent Box の仮の認証情報。プロキシが、本物に差し替える。agentbox/box_setup.py と同じ値。
   placeholder = "agent-box-placeholder"
 
+  # サービスごとの、API のホスト名。ここにないホスト名は、プロキシが通さない。
+  # ECR は、API だけ。イメージの取得 (docker pull) に使うホスト名は、含めない。
+  aws_service_hosts = {
+    logs       = ["logs.${var.region}.amazonaws.com"]
+    monitoring = ["monitoring.${var.region}.amazonaws.com"]
+    s3         = ["s3.${var.region}.amazonaws.com", "*.s3.${var.region}.amazonaws.com"]
+    ecs        = ["ecs.${var.region}.amazonaws.com"]
+    ecr        = ["api.ecr.${var.region}.amazonaws.com"]
+  }
+  aws_role_services = distinct(flatten([for role in values(var.aws_roles) : role.services]))
+
   # プロキシの規則。形は proxy/agentbox_proxy.py を参照。
   # 規則は、プロキシの起動時の情報に入る。変えても、イメージは作り直さない。
   proxy_rules = {
@@ -37,18 +48,39 @@ locals {
           role    = "box"
         }
       ],
+      # ほかのロールで使うサービス。ロールは、Agent Box が、プロファイルで選ぶ。
+      flatten([
+        for service in local.aws_role_services : [
+          for host in local.aws_service_hosts[service] : {
+            host    = host
+            signer  = "aws"
+            service = service
+          }
+        ]
+      ]),
       var.proxy_extra_destinations,
     )
     passthrough = []
     aws = {
       region = var.region
       vpc_id = aws_vpc.this.id
-      roles = {
-        box = {
-          arn            = aws_iam_role.box.arn
-          session_policy = jsondecode(local.box_session_policy)
-        }
-      }
+      roles = merge(
+        {
+          for alias, role in var.aws_roles : alias => {
+            arn        = role.arn
+            services   = role.services
+            s3_buckets = role.s3_buckets
+          }
+        },
+        {
+          box = {
+            arn            = aws_iam_role.box.arn
+            session_policy = jsondecode(local.box_session_policy)
+          }
+        },
+      )
+      presets        = var.presets
+      default_preset = var.default_preset
     }
   }
 }
@@ -80,7 +112,7 @@ data "aws_iam_policy_document" "proxy" {
   statement {
     sid       = "SignForBoxes"
     actions   = ["sts:AssumeRole"]
-    resources = [aws_iam_role.box.arn]
+    resources = concat([aws_iam_role.box.arn], [for role in values(var.aws_roles) : role.arn])
   }
 }
 
