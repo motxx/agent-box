@@ -15,13 +15,14 @@ locals {
 
   # サービスごとの、API のホスト名。ここにないホスト名は、プロキシが通さない。
   # ECR は、API だけ。イメージの取得 (docker pull) に使うホスト名は、含めない。
-  aws_service_hosts = {
+  aws_service_hosts = merge(var.aws_extra_services, {
     logs       = ["logs.${var.region}.amazonaws.com"]
     monitoring = ["monitoring.${var.region}.amazonaws.com"]
     s3         = ["s3.${var.region}.amazonaws.com", "*.s3.${var.region}.amazonaws.com"]
     ecs        = ["ecs.${var.region}.amazonaws.com"]
     ecr        = ["api.ecr.${var.region}.amazonaws.com"]
-  }
+  })
+  box_hosts = [for service in ["sqs", "ec2"] : "${service}.${var.region}.amazonaws.com"]
   aws_role_services = distinct(flatten([for role in values(var.aws_roles) : role.services]))
 
   # プロキシの規則。形は proxy/agentbox_proxy.py を参照。
@@ -159,6 +160,26 @@ resource "aws_instance" "proxy" {
   }
 
   tags = { Name = "${var.name}-proxy" }
+
+  lifecycle {
+    precondition {
+      condition = alltrue(flatten([
+        for role in values(var.aws_roles) : [
+          for service in role.services : contains(keys(local.aws_service_hosts), service)
+        ]
+      ]))
+      error_message = "aws_roles の services に、使えないサービスがあります。logs、monitoring、s3、ecs、ecr のほかは、aws_extra_services に足してください。"
+    }
+    precondition {
+      condition = alltrue(flatten([
+        for hosts in values(var.aws_extra_services) : [
+          for host in hosts :
+          endswith(lower(host), ".${var.region}.amazonaws.com") && !contains(local.box_hosts, lower(host))
+        ]
+      ]))
+      error_message = "aws_extra_services に書けるのは、プロキシと同じリージョンの API のホスト名だけです。Agent Box 自身が使う SQS と EC2 のホスト名は、書けません。"
+    }
+  }
 
   depends_on = [aws_internet_gateway.this]
 }

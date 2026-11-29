@@ -73,7 +73,7 @@ output "infra_variables" {
     aws_roles = {
       dev = {
         arn        = module.dev.role_arn
-        services   = ["logs", "monitoring", "s3", "ecs", "ecr"]
+        services   = ["logs", "monitoring", "s3", "ecs", "ecr", "dynamodb"]
         s3_buckets = [module.dev.bucket]
       }
       prod = {
@@ -87,6 +87,9 @@ output "infra_variables" {
       readonly = ["prod"]
     }
     default_preset = "default"
+    aws_extra_services = {
+      dynamodb = ["dynamodb.${var.region}.amazonaws.com"]
+    }
   }
 }
 

@@ -557,6 +557,12 @@ class ProxyTest(unittest.TestCase):
             lambda r: r["aws"]["presets"]["default"].append("missing"),
             lambda r: r["aws"].update(default_preset="missing"),
             lambda r: r["aws"]["roles"].update({"Bad Name": {"arn": DEV_ARN}}),
+            lambda r: r["destinations"].append(
+                {"host": f"sts.{REGION}.amazonaws.com", "signer": "aws", "service": "sts"}),
+            lambda r: r["destinations"].append(
+                {"host": "iam.amazonaws.com", "signer": "aws", "service": "iam"}),
+            lambda r: r["destinations"].append(
+                {"host": "lambda.eu-west-1.amazonaws.com", "signer": "aws", "service": "lambda"}),
         ]
         for change in broken:
             candidate = rules()

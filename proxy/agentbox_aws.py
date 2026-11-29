@@ -35,6 +35,9 @@ _INSTANCE = re.compile(r"^i-[0-9a-f]{8,32}$")
 _NAME = re.compile(r"^[a-z0-9-]{1,32}$")
 _OPERATION = re.compile(r"^[A-Za-z0-9]{1,64}$")
 
+# 別名で選ぶロールには、通さないサービス。ロールの引き受けと、権限の管理。
+_NEVER_CHOSEN = frozenset({"sts", "iam", "organizations", "sso"})
+
 # 付いてきた署名から、署名の範囲 (日付、リージョン、サービス) を読む。
 _SCOPE = re.compile(
     r"^AWS4-HMAC-SHA256 Credential=([^/,\s]+)/\d{8}/([a-z0-9-]+)/([a-z0-9-]+)/aws4_request,"
@@ -280,6 +283,13 @@ class AwsSigner:
                 raise RulesError(f"{destination['host']}: aws needs service")
             if "role" in destination and destination["role"] not in self._roles:
                 raise RulesError(f"{destination['host']}: unknown role {destination['role']!r}")
+            if "role" not in destination:
+                if destination["service"] in _NEVER_CHOSEN:
+                    raise RulesError(f"{destination['host']}: {destination['service']} cannot be used")
+                # 全リージョン共通の宛先 (リージョンの名前を含まないホスト名) は、通さない。
+                region = destination.get("region", self._region)
+                if not destination["host"].lower().endswith(f".{region}.amazonaws.com"):
+                    raise RulesError(f"{destination['host']}: not an API of region {region}")
         for name, role in self._roles.items():
             if not _NAME.match(name):
                 raise RulesError(f"aws.roles: invalid name {name!r}")

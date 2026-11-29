@@ -26,6 +26,7 @@ locals {
 
   log_group_arn = "arn:aws:logs:${var.region}:${local.account}:log-group:${local.log_group}"
   cluster_arn   = "arn:aws:ecs:${var.region}:${local.account}:cluster/${local.prefix}"
+  table_arn     = "arn:aws:dynamodb:${var.region}:${local.account}:table/${local.prefix}"
 
   # 読み取り。本番環境のロールに許すのは、これだけ。必要な操作を、1つずつ並べる。
   read = [
@@ -124,6 +125,12 @@ locals {
       Action   = ["s3:PutObject", "s3:DeleteObject"]
       Resource = "${aws_s3_bucket.data.arn}/*"
     },
+    {
+      Sid      = "UseTable"
+      Effect   = "Allow"
+      Action   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+      Resource = local.table_arn
+    },
   ]
 }
 
@@ -160,6 +167,19 @@ resource "aws_ecr_repository" "app" {
   force_delete = true
 }
 
+# はじめから使えるサービスのほかに、足したサービスを使えることの確認用。書き込める環境にだけ置く。
+resource "aws_dynamodb_table" "notes" {
+  count        = var.writable ? 1 : 0
+  name         = local.prefix
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "id"
+
+  attribute {
+    name = "id"
+    type = "S"
+  }
+}
+
 module "role" {
   source = "../../../../infra/modules/target-role"
 
@@ -188,5 +208,6 @@ output "resources" {
     namespace  = local.namespace
     cluster    = aws_ecs_cluster.app.name
     repository = aws_ecr_repository.app.name
+    table      = local.prefix
   }
 }

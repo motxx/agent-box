@@ -10,7 +10,7 @@
 #   AWS_PROFILE=<名前> bash verify/aws/cross.sh --apply  # 確認用の EC2 を動かす
 #
 # 先に、demo.sh --apply と、その後の infra.sh --apply を済ませておく。
-# 開発環境には、小さなファイル、12MB のファイル、ログの1行、メトリクスの1点を書き込む。
+# 開発環境には、小さなファイル、12MB のファイル、ログの1行、メトリクスの1点、表の1件を書き込む。
 # 結果は verify/aws/out/cross.txt に残る (.gitignore の対象)。
 set -euo pipefail
 
@@ -79,6 +79,7 @@ prepare() {
     -e "s|@DEV_BUCKET@|$(field .dev.bucket)|g" -e "s|@PROD_BUCKET@|$(field .prod.bucket)|g" \
     -e "s|@DEV_LOGS@|$(field .dev.log_group)|g" -e "s|@PROD_LOGS@|$(field .prod.log_group)|g" \
     -e "s|@DEV_NS@|$(field .dev.namespace)|g" -e "s|@PROD_NS@|$(field .prod.namespace)|g" \
+    -e "s|@DEV_TABLE@|$(field .dev.table)|g" \
     -e "s|@DEV_CLUSTER@|$(field .dev.cluster)|g" -e "s|@PROD_CLUSTER@|$(field .prod.cluster)|g" \
     -e "s/@CASE@/$1/g" > "$userdata" <<'SCRIPT'
 #!/bin/bash
@@ -151,6 +152,11 @@ default_case() {
   t 26-unknown-role aws --profile admin logs describe-log-groups --limit 1
   t 27-box-role-by-name env AWS_ACCESS_KEY_ID=agentbox-box aws logs describe-log-groups --limit 1
   t 28-url-signed-request presigned
+  t 29-dev-extra-service-write aws --profile dev dynamodb put-item --table-name "@DEV_TABLE@" \
+    --item '{"id":{"S":"cross-test"},"note":{"S":"written by cross.sh"}}'
+  t 30-dev-extra-service-read aws --profile dev dynamodb get-item --table-name "@DEV_TABLE@" \
+    --key '{"id":{"S":"cross-test"}}' --query 'Item.note.S' --output text
+  t 31-prod-extra-service aws --profile prod dynamodb describe-table --table-name "@DEV_TABLE@"
 }
 readonly_case() {
   t 51-profiles cat /root/profiles.json
@@ -233,6 +239,8 @@ cat <<'GUIDE'
 23 24      プロキシが拒否する (ロールに許したバケットのほかは、通さない)
 25 26 27   プロキシが拒否する (プロファイルなし、知らないロール、Agent Box 自身のロール)
 28         403 (URL に署名を埋め込んだ要求は、通さない)
+29 30      成功 (exit=0)。足したサービス (DynamoDB) を、開発環境のロールで使える
+31         プロキシが拒否する (足したサービスは、services に書いたロールでしか使えない)
 
 定型 readonly (本番環境のロールだけを使える)
 51         "profiles": ["prod"]

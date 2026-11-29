@@ -58,7 +58,8 @@ variable "aws_roles" {
     Agent Box から使えるロール。別名から、ロールへの対応。ロールは、ほかのアカウントに置ける
     (infra/modules/target-role)。Agent Box の中では、別名が AWS CLI のプロファイルの名前になる。
       arn         プロキシが引き受けるロール
-      services    このロールで使えるサービス。logs、monitoring、s3、ecs、ecr から選ぶ
+      services    このロールで使えるサービス。logs、monitoring、s3、ecs、ecr と、
+                  aws_extra_services に足したものから選ぶ
       s3_buckets  このロールで使える S3 のバケット
   EOT
   type = map(object({
@@ -72,13 +73,25 @@ variable "aws_roles" {
     condition     = !contains(keys(var.aws_roles), "box")
     error_message = "別名 box は、Agent Box 自身の動作に使うので、指定できません。"
   }
+}
+
+variable "aws_extra_services" {
+  description = <<-EOT
+    ロールで使えるサービスに、足すもの。署名上のサービス名から、API のホスト名の一覧への対応。
+    例: { lambda = ["lambda.ap-northeast-1.amazonaws.com"] }
+    書けるのは、プロキシと同じリージョンの API だけ。全リージョン共通の API (IAM など) と、
+    STS、Agent Box 自身が使う SQS と EC2 は、足せない。
+    足したサービスを使えるのは、aws_roles の services に書いたロールだけ。
+  EOT
+  type        = map(list(string))
+  default     = {}
+
   validation {
-    condition = alltrue(flatten([
-      for role in values(var.aws_roles) : [
-        for service in role.services : contains(["logs", "monitoring", "s3", "ecs", "ecr"], service)
-      ]
-    ]))
-    error_message = "services に書けるのは、logs、monitoring、s3、ecs、ecr です。"
+    condition = alltrue([
+      for service in keys(var.aws_extra_services) :
+      !contains(["logs", "monitoring", "s3", "ecs", "ecr", "sqs", "ec2", "sts", "iam", "organizations", "sso"], service)
+    ])
+    error_message = "はじめから使えるサービス (logs、monitoring、s3、ecs、ecr) と、sqs、ec2、sts、iam、organizations、sso は、足せません。"
   }
 }
 

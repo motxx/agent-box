@@ -11,6 +11,7 @@
 | `box_volume_gb` | 30 | Agent Box のディスクの大きさ |
 | `proxy_instance_type` | `t3.small` | プロキシの EC2 の種類 |
 | `aws_roles` | なし | Agent Box から使えるロール。別名、ロール、使えるサービス、使える S3 のバケット |
+| `aws_extra_services` | なし | ロールで使えるサービスに足すもの。署名上のサービス名から、同じリージョンの API のホスト名への対応 |
 | `presets` | なし | 定型。名前から、使えるロールの別名の一覧への対応 |
 | `default_preset` | なし | 定型を指定しないセッションに使う定型 |
 | `proxy_extra_destinations` | なし | プロキシの規則に足す宛先。形は `proxy/agentbox_proxy.py` の先頭を参照 |
