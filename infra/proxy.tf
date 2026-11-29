@@ -52,7 +52,7 @@ locals {
       # ほかのロールで使うサービス。ロールは、Agent Box が、プロファイルで選ぶ。
       flatten([
         for service in local.aws_role_services : [
-          for host in local.aws_service_hosts[service] : {
+          for host in lookup(local.aws_service_hosts, service, []) : {
             host    = host
             signer  = "aws"
             service = service
