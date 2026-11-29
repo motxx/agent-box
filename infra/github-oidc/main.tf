@@ -37,7 +37,7 @@ variable "github_repository" {
 variable "github_branch" {
   description = "ロールに入れるブランチ"
   type        = string
-  default     = "master"
+  default     = "main"
 }
 
 variable "github_subject_prefix" {
