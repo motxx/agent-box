@@ -58,6 +58,8 @@ class World:
         self.creates = 0
         self.starts = 0
         self.stops = 0
+        self.terminates = 0
+        self.created_with: tuple[str, str] | None = None  # (定型, 最初の指示の識別子)
 
         self.journal: dict[int, JournalEntry] = {}
         self.transcript: list[tuple[int, bool]] = []  # Claude Code に渡した (番号, 復旧か)
@@ -73,6 +75,11 @@ class World:
         self.records[session] = record
         self.faults.point("store.put:after")
 
+    def remove(self, session: str) -> None:
+        self.faults.point("store.remove:before")
+        self.records.pop(session, None)
+        self.faults.point("store.remove:after")
+
     def send(self, session: str, instruction: Instruction) -> None:
         self.faults.point("queue.send:before")
         if not (self.queue_dedup and instruction.event_id in self._queue_seen):
@@ -80,12 +87,18 @@ class World:
             self.queue.append((str(next(self._receipts)), instruction))
         self.faults.point("queue.send:after")
 
+    def drop(self, session: str) -> None:
+        self.faults.point("queue.drop:before")
+        self.queue = []
+        self._queue_seen = set()
+        self.faults.point("queue.drop:after")
+
     def describe(self, session: str) -> BoxState:
         return BoxState(self.status, self.tag_recv, self.tag_busy)
 
-    def create(self, session: str, preset: str = "") -> None:
+    def create(self, session: str, preset: str, first_id: str) -> None:
         self.faults.point("compute.create:before")
-        self.created_with_preset = preset
+        self.created_with = (preset, first_id)
         assert self.status is BoxStatus.NONE
         self.status = BoxStatus.RUNNING
         self.creates += 1
@@ -97,6 +110,21 @@ class World:
         self.status = BoxStatus.RUNNING
         self.starts += 1
         self.faults.point("compute.start:after")
+
+    def terminate(self, session: str) -> None:
+        self.faults.point("compute.terminate:before")
+        assert self.status not in (BoxStatus.NONE, BoxStatus.TERMINATING)
+        self.status = BoxStatus.TERMINATING
+        self.terminates += 1
+        self.faults.point("compute.terminate:after")
+
+    def finish_termination(self) -> None:
+        """終了が済む。ディスクにあった記録簿と会話の履歴も、目印も消える。"""
+        assert self.status is BoxStatus.TERMINATING
+        self.status = BoxStatus.NONE
+        self.tag_recv, self.tag_busy = 0, False
+        self.journal = {}
+        self.transcript = []
 
     # --- エージェントが使うもの ---
 
@@ -137,6 +165,8 @@ class World:
 
     def stop_self(self) -> None:
         self.faults.point("power.stop:before")
+        if self.status is BoxStatus.TERMINATING:
+            return
         assert self.status is BoxStatus.RUNNING
         self.status = BoxStatus.STOPPING
         self.stops += 1

@@ -1,6 +1,6 @@
 # 待ち行列と、管理の記録。
 
-# 3回失敗した件の移し先。
+# 5回失敗した件の移し先。
 resource "aws_sqs_queue" "inbox_dead" {
   name                      = "${var.name}-inbox-dead.fifo"
   fifo_queue                = true
@@ -15,7 +15,8 @@ resource "aws_sqs_queue" "inbox" {
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.inbox_dead.arn
-    maxReceiveCount     = 3
+    # セッションの削除の途中に届いた指示は、削除が終わるまでに、2回は配送をやり直す。
+    maxReceiveCount = 5
   })
 }
 
