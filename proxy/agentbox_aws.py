@@ -230,9 +230,15 @@ def s3_bucket(host: str, path: str, region: str) -> str | None:
     if host.endswith(suffix):
         return host[: -len(suffix)] or None
     if host == suffix[1:]:
-        first = path.split("?", 1)[0].lstrip("/").split("/", 1)[0]
+        first = path.split("?", 1)[0].removeprefix("/").split("/", 1)[0]
         return urllib.parse.unquote(first) or None
     return None
+
+
+def s3_copy_source_bucket(source: str) -> str | None:
+    """x-amz-copy-source が指す、コピー元のバケットの名前。"""
+    first = urllib.parse.unquote(source).removeprefix("/").split("/", 1)[0]
+    return first or None
 
 
 class AwsSigner:
@@ -344,7 +350,12 @@ class AwsSigner:
                 raise Refused(f"service {service} is not allowed for role {alias}")
             if service == "s3":
                 bucket = s3_bucket(request.pretty_host, request.path, region)
-                if bucket is None or bucket not in role.get("s3_buckets", []):
+                buckets = role.get("s3_buckets", [])
+                if bucket is None or bucket not in buckets:
+                    raise Refused(f"this S3 bucket is not allowed for role {alias}")
+                # コピーは、宛先のバケットへの要求で、別のバケットを読む。
+                source = request.headers.get("x-amz-copy-source")
+                if source is not None and s3_copy_source_bucket(source) not in buckets:
                     raise Refused(f"this S3 bucket is not allowed for role {alias}")
             credentials = await asyncio.to_thread(self._credentials.get, alias, identity)
             body = self._prepare_body(request)

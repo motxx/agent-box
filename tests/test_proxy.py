@@ -402,6 +402,7 @@ class ProxyTest(unittest.TestCase):
             {"host": S3_HOST, "path": "/other/dev-data"},
             {"host": S3_HOST, "path": "/"},
             {"host": S3_HOST, "path": "/dev%2Ddata2/key"},
+            {"host": S3_HOST, "path": "//dev-data/key"},
         ]
         for arguments in allowed:
             flow = self.run_request(self.chosen_request("dev", service="s3", method="GET", **arguments))
@@ -409,6 +410,21 @@ class ProxyTest(unittest.TestCase):
         for arguments in refused:
             flow = self.run_request(self.chosen_request("dev", service="s3", method="GET", **arguments))
             self.assert_refused(flow, contains="S3 bucket is not allowed")
+
+    def test_s3_copy_source_is_limited_to_the_buckets_of_the_role(self):
+        self.box("s1")
+
+        def copy(source):
+            flow = self.chosen_request("dev", host="dev-data." + S3_HOST, service="s3",
+                                       method="PUT", path="/copy")
+            flow.request.headers["x-amz-copy-source"] = source
+            return self.run_request(flow)
+
+        for source in ("/dev-data/key", "dev-data/key", "dev%2Ddata/key?versionId=1"):
+            self.assertIsNone(copy(source).response, source)
+        for source in ("/other/key", "other/dev-data", "//dev-data/key", "",
+                       "arn:aws:s3:ap-northeast-1:111111111111:accesspoint/dev-data/object/key"):
+            self.assert_refused(copy(source), contains="S3 bucket is not allowed")
 
     def test_proxy_tells_the_box_which_profiles_to_prepare(self):
         self.box("s1")
