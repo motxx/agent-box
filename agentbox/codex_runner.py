@@ -7,6 +7,7 @@
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 from collections import deque
@@ -34,6 +35,10 @@ def usage_of(event: dict) -> tuple[tuple[str, int], ...]:
         and not isinstance(usage[name], bool)
         and usage[name] >= 0
     )
+
+
+# 識別子は Codex の出力から来て、管理者の権限で引数とファイルの検索に使う。
+_THREAD = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,99}")
 
 
 class _Turn:
@@ -95,11 +100,13 @@ class CodexRunner:
             thread = self._thread_file.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             return ""
+        if not _THREAD.fullmatch(thread):
+            return ""
         has_history = any(self._codex_home.glob(f"sessions/**/rollout-*-{thread}.jsonl"))
-        return thread if thread and has_history else ""
+        return thread if has_history else ""
 
     def _save_thread(self, thread: str) -> None:
-        if not thread or thread == self._thread:
+        if not _THREAD.fullmatch(thread) or thread == self._thread:
             return
         temporary = self._thread_file.with_name(self._thread_file.name + ".tmp")
         temporary.write_text(thread + "\n", encoding="utf-8")

@@ -103,6 +103,14 @@ class CodexRunnerTest(unittest.TestCase):
         runner.submit(Instruction(1, "e1", "one"), recovered=False)
         self.assertEqual(wait_for(runner)[0].answer, "echo[1]: one")
 
+    def test_saved_thread_that_is_not_an_identifier_is_ignored(self):
+        for bad in ("--last", "../../x", "*"):
+            (self.root / "codex-thread").write_text(bad + "\n")
+            runner = self.runner()
+            runner.submit(Instruction(1, "e1", "one"), recovered=False)
+            self.assertEqual(wait_for(runner)[0].answer, "echo[1]: one")
+            runner.close()
+
     def test_process_exit_is_raised(self):
         runner = self.runner()
         runner.submit(Instruction(1, "e1", "EXIT"), recovered=False)

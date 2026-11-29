@@ -72,7 +72,7 @@ for n in $(seq 1 "$parallel"); do
   echo
 done
 
-if grep -rqF "$AGENTBOX_REAL_CODEX_TOKEN" "$work"/home* "$work"/codex*.jsonl 2>/dev/null; then
+if printf '%s' "$AGENTBOX_REAL_CODEX_TOKEN" | grep -rqF -f - "$work"/home* "$work"/codex*.jsonl 2>/dev/null; then
   echo "■ 不成立: 本物のトークンが、Codex の側のファイルに残っています。" >&2
   failed=1
 fi
