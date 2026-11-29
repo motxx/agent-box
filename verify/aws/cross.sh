@@ -6,8 +6,8 @@
 # 定型を変えて、2回動かす (既定の定型と、readonly)。エージェントには頼まない。
 #
 # 使い方:
-#   AWS_PROFILE=<名前> bash verify/aws/cross.sh          # 作るものを表示するだけ
-#   AWS_PROFILE=<名前> bash verify/aws/cross.sh --apply  # 確認用の EC2 を動かす
+#   AWS_PROFILE=<名前> nix run .#cross          # 作るものを表示するだけ
+#   AWS_PROFILE=<名前> nix run .#cross -- --apply  # 確認用の EC2 を動かす
 #
 # 先に、demo.sh --apply と、その後の infra.sh --apply を済ませておく。
 # 開発環境には、小さなファイル、12MB のファイル、ログの1行、メトリクスの1点、表の1件を書き込む。

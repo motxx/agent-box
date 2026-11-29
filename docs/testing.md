@@ -20,24 +20,24 @@ nix build .#checks.x86_64-linux.e2e --print-build-logs        # 仮想マシン�
 
 ## 手元での検証
 
-本物のエージェントの API を使う検証です。トークンは、提供元の手順で発行しておきます。`mitmdump`（mitmproxy）と `claude`（Claude Code）が要ります。どちらも、`nix develop` のシェルに入っています。
+本物のエージェントの API を使う検証です。トークンは、提供元の手順で発行しておきます。`mitmdump`（mitmproxy）と `claude`（Claude Code）が要ります。どちらも、`nix run` がそろえます。
 
 ```sh
 read -rs AGENTBOX_REAL_TOKEN && export AGENTBOX_REAL_TOKEN    # 値を貼って Enter
-bash verify/proxy/verify.sh
-bash verify/session/verify-session.sh
-bash verify/runner/verify-runner.sh
+nix run .#verify-proxy
+nix run .#verify-session
+nix run .#verify-runner
 unset AGENTBOX_REAL_TOKEN
 ```
 
 本物のトークンは、プロキシだけに渡します。エージェントには、仮の値だけを渡します。
 
-Codex も、同じように確かめます。`codex` も `nix develop` のシェルに入っています。アクセストークンは、提供元の管理画面で発行します。
+Codex も、同じように確かめます。`codex` も、`nix run` がそろえます。アクセストークンは、提供元の管理画面で発行します。
 
 ```sh
 read -rs AGENTBOX_REAL_CODEX_TOKEN && export AGENTBOX_REAL_CODEX_TOKEN    # 値を貼って Enter
-bash verify/proxy/verify-codex.sh
-AGENTBOX_PARALLEL=2 bash verify/proxy/verify-codex.sh    # 2つを同時に動かす
+nix run .#verify-proxy-codex
+AGENTBOX_PARALLEL=2 nix run .#verify-proxy-codex    # 2つを同時に動かす
 unset AGENTBOX_REAL_CODEX_TOKEN
 ```
 

@@ -23,8 +23,8 @@ Agent Box に本物の AWS の認証情報を渡さず、プロキシが署名�
 ## 使い方
 
 ```sh
-bash verify/awssign/local.sh
-AWS_PROFILE=<署名に使うプロファイル> bash verify/awssign/verify.sh
+nix run .#verify-awssign-local
+AWS_PROFILE=<署名に使うプロファイル> nix run .#verify-awssign
 ```
 
 `verify.sh` は、確認用の S3 のバケットを1つ作り、最後に消します。結果は `out/result.txt` に残ります。

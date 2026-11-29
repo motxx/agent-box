@@ -10,8 +10,8 @@
 # 確かめるのは、ネットワークと権限。OS の中の権限 (管理者になれないこと) は、対象外。
 #
 # 使い方:
-#   AWS_PROFILE=<名前> bash verify/aws/deny.sh          # 作るものを表示するだけ
-#   AWS_PROFILE=<名前> bash verify/aws/deny.sh --apply  # 確認用の EC2 を動かす
+#   AWS_PROFILE=<名前> nix run .#deny          # 作るものを表示するだけ
+#   AWS_PROFILE=<名前> nix run .#deny -- --apply  # 確認用の EC2 を動かす
 #
 # 確認用の EC2 は、Amazon Linux の小さいもの。試し終えると自分で終了し、このスクリプトも
 # 最後に終了を確かめる。AWS への操作は、試すだけで実行しない指定 (--dry-run) を付ける。

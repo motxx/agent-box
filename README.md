@@ -55,7 +55,7 @@
 
 ## 使い方
 
-エージェント専用の AWS アカウント、動かすエージェントの認証情報、このリポジトリの複製が要ります。手元には、[AWS CLI v2](https://aws.amazon.com/cli/)、[OpenTofu](https://opentofu.org/)、[gh](https://cli.github.com/)、`jq`、Python 3.11 以上を用意します。[Nix](https://nixos.org/) があれば、`nix develop` でまとめて入ります。
+エージェント専用の AWS アカウント、動かすエージェントの認証情報、このリポジトリの複製が要ります。手元には、[Nix](https://nixos.org/) を用意します。下の `nix run` は、[AWS CLI v2](https://aws.amazon.com/cli/)、[OpenTofu](https://opentofu.org/)、[gh](https://cli.github.com/) などの道具を、決まった版でそろえてからスクリプトを実行します。
 
 ```bash
 # エージェントの本物のトークンを、Parameter Store に登録する（入力した文字は表示されない）
@@ -64,14 +64,14 @@ $ aws ssm put-parameter --name /agentbox/anthropic-token --type SecureString --v
 $ unset TOKEN
 
 # マシンイメージを作る（GitHub Actions で、30分ほど）
-$ AWS_PROFILE=<名前> bash verify/aws/image.sh <owner>/<repo> --apply
+$ AWS_PROFILE=<名前> nix run .#image -- <owner>/<repo> --apply
 
 # 土台を作る（ここから、プロキシの費用がかかり始める）
-$ AWS_PROFILE=<名前> bash verify/aws/infra.sh --apply
+$ AWS_PROFILE=<名前> nix run .#infra -- --apply
 
 # 指示を入れる
-$ AWS_PROFILE=<名前> bash verify/aws/session.sh new "Reply with exactly: OK"
-$ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before?"
+$ AWS_PROFILE=<名前> nix run .#session -- new "Reply with exactly: OK"
+$ AWS_PROFILE=<名前> nix run .#session -- say "What did I ask you before?"
 ```
 
 > [!NOTE]

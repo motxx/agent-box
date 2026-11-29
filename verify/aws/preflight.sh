@@ -3,7 +3,7 @@
 #
 # 使い方:
 #   aws sso login                       # 必要なら --profile <名前>
-#   AWS_PROFILE=<名前> bash verify/aws/preflight.sh
+#   AWS_PROFILE=<名前> nix run .#preflight
 #
 # 結果は verify/aws/out/preflight.txt に残る (.gitignore の対象)。
 # 認証情報の値と、Parameter Store の値は、出力しない。

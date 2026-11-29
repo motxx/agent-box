@@ -1,10 +1,10 @@
 """手元から指示を入れ、答えを受け取るコマンド。
 
-  python3 -m agentbox.cli send "指示の文章"              新しいセッションを始める
-  python3 -m agentbox.cli send -p <定型> "指示の文章"    定型を指定して、新しいセッションを始める
-  python3 -m agentbox.cli send -s <セッション> "指示"    既存のセッションに指示する
-  python3 -m agentbox.cli watch                          答えを待って表示する
-  python3 -m agentbox.cli delete -s <セッション>         セッションを消す
+  agentbox send "指示の文章"              新しいセッションを始める
+  agentbox send -p <定型> "指示の文章"    定型を指定して、新しいセッションを始める
+  agentbox send -s <セッション> "指示"    既存のセッションに指示する
+  agentbox watch                          答えを待って表示する
+  agentbox delete -s <セッション>         セッションを消す
 
 環境変数:
   AGENTBOX_INBOX_URL   管理の受信箱

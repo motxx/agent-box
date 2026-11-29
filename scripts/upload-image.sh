@@ -2,14 +2,14 @@
 # マシンイメージを作り、AWS に取り込みます。最後に、イメージの識別子 (ami-...) を表示します。
 #
 # 使い方:
-#   bash scripts/upload-image.sh proxy
-#   bash scripts/upload-image.sh box
+#   nix run .#upload-image -- proxy
+#   nix run .#upload-image -- box
 #
 # ふだんは、GitHub Actions から実行します (.github/workflows/image.yml)。
 #
 # 必要なもの:
 #   - Nix と、Linux (x86_64) 用のビルド環境。仮想マシンを動かせること (KVM)
-#   - AWS CLI と jq。AWS の認証情報と、リージョン (AWS_REGION) の設定
+#   - AWS の認証情報と、リージョン (AWS_REGION) の設定
 #
 # 取り込みには coldsnap を使います。ディスクのイメージを、EBS のスナップショットとして
 # 直接書き込みます。S3 のバケットや、取り込み用のロールは要りません。
@@ -38,10 +38,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 raw="$work/image.raw"
 echo "ディスクのイメージを変換しています: $file" >&2
-nix shell --inputs-from . nixpkgs#qemu-utils -c qemu-img convert -O raw "$file" "$raw"
+qemu-img convert -O raw "$file" "$raw"
 
 echo "スナップショットとして書き込んでいます。数分かかります" >&2
-snapshot=$(nix shell --inputs-from . nixpkgs#coldsnap -c coldsnap upload --wait "$raw")
+snapshot=$(coldsnap upload --wait "$raw")
 echo "スナップショット: $snapshot" >&2
 
 ami=$(aws ec2 register-image \

@@ -6,8 +6,8 @@
 # OU を1つ作ってまとめ、いまログインしている利用者に、いまと同じ権限を割り当てる。
 #
 # 使い方 (組織の管理アカウントのプロファイルで実行する):
-#   AWS_PROFILE=<名前> bash verify/aws/accounts.sh '<名前>+%s@example.com'          # 作るものを表示するだけ
-#   AWS_PROFILE=<名前> bash verify/aws/accounts.sh '<名前>+%s@example.com' --apply  # 作成する
+#   AWS_PROFILE=<名前> nix run .#accounts -- '<名前>+%s@example.com'          # 作るものを表示するだけ
+#   AWS_PROFILE=<名前> nix run .#accounts -- '<名前>+%s@example.com' --apply  # 作成する
 #
 # 引数はメールアドレスの型。%s がアカウントの名前に置き換わる。
 # アカウントは、作ると簡単には消せない。--apply を付けないかぎり、何も作らない。

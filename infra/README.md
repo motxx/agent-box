@@ -74,13 +74,12 @@ OpenTofu で、土台を作ります。セッションごとのEC2は、管理�
    tofu apply
    ```
 
-6. 手元のコマンドで、指示を入れます。
+6. 手元のコマンド `agentbox` で、指示を入れます。`agentbox` は、`nix develop` のシェルに入っています。
 
    ```sh
    eval "$(tofu output -raw cli_env)"
-   cd ..
-   python3 -m agentbox.cli send "Reply with exactly: OK"
-   python3 -m agentbox.cli watch
+   agentbox send "Reply with exactly: OK"
+   agentbox watch
    ```
 
    最初の指示では、EC2 の作成と起動を待ちます。答えが届くまで、数分かかります。
@@ -89,7 +88,7 @@ OpenTofu で、土台を作ります。セッションごとのEC2は、管理�
    `proxy_role_arn` と `proxy_public_ip` には、`tofu output` の同じ名前の値を渡します。
    できたロールを、変数 `aws_roles` と `presets` に書いて、もう一度適用します。
    書き方の例は `verify/aws/demo/` にあります。定型を指定してセッションを始めるには、
-   `python3 -m agentbox.cli send -p <定型> "指示"` を使います。
+   `agentbox send -p <定型> "指示"` を使います。
 
 ## 片付け
 

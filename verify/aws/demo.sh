@@ -3,8 +3,8 @@
 # Agent Box から使うロールを置く (verify/aws/demo/)。
 #
 # 使い方:
-#   AWS_PROFILE=<名前> bash verify/aws/demo.sh          # 作るものを表示するだけ
-#   AWS_PROFILE=<名前> bash verify/aws/demo.sh --apply  # 作成する
+#   AWS_PROFILE=<名前> nix run .#demo          # 作るものを表示するだけ
+#   AWS_PROFILE=<名前> nix run .#demo -- --apply  # 作成する
 #
 # AWS_PROFILE は、Agent Box を置いたアカウントのもの。先に infra.sh --apply を済ませておく。
 # 開発環境と本番環境のアカウントのプロファイルは、環境変数で指定する。
@@ -30,12 +30,6 @@ export AWS_REGION=$region AWS_PAGER=""
 name=${AGENTBOX_NAME:-agentbox}
 dev=${AGENTBOX_DEV_PROFILE:-agentbox-demo-dev}
 prod=${AGENTBOX_PROD_PROFILE:-agentbox-demo-prod}
-
-if command -v tofu >/dev/null; then
-  tofu() { command tofu "$@"; }
-else
-  tofu() { nix shell --inputs-from "$root" nixpkgs#opentofu -c tofu "$@"; }
-fi
 
 echo "# ダミーの環境 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 box_account=$(aws sts get-caller-identity --query Account --output text)

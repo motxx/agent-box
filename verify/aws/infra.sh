@@ -2,8 +2,8 @@
 # infra/README.md の手順4と5。土台 (ネットワーク、プロキシ、待ち行列、管理と見回り) を作る。
 #
 # 使い方:
-#   AWS_PROFILE=<名前> bash verify/aws/infra.sh          # 作るものを表示するだけ
-#   AWS_PROFILE=<名前> bash verify/aws/infra.sh --apply  # 作成する
+#   AWS_PROFILE=<名前> nix run .#infra          # 作るものを表示するだけ
+#   AWS_PROFILE=<名前> nix run .#infra -- --apply  # 作成する
 #
 # イメージは、取り込み済みのもののうち、いちばん新しいものを使う。
 # 適用すると、プロキシの EC2 (常設) などの費用がかかり始める。
@@ -21,12 +21,6 @@ region=${AWS_REGION:-$(aws configure get region 2>/dev/null || true)}
 region=${region:-ap-northeast-1}
 export AWS_REGION=$region AWS_PAGER=""
 name=${AGENTBOX_NAME:-agentbox}
-
-if command -v tofu >/dev/null; then
-  tofu() { command tofu "$@"; }
-else
-  tofu() { nix shell --inputs-from "$root" nixpkgs#opentofu -c tofu "$@"; }
-fi
 
 latest_image() {
   aws ec2 describe-images --owners self \

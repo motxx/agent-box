@@ -5,7 +5,7 @@
 # 事前に必要なもの: mitmdump (mitmproxy)、codex、python3
 # 使い方:
 #   export AGENTBOX_REAL_CODEX_TOKEN='<発行したアクセストークン>'
-#   ./verify-codex.sh
+#   nix run .#verify-proxy-codex
 #
 # AGENTBOX_PARALLEL=2 のように数を指定すると、その数の Codex を同時に動かします。
 # 1本のトークンを、複数の Agent Box から同時に使えるかを確かめるためです。
