@@ -40,6 +40,9 @@ jobs:
         run: |
           for file in docs/*.drawio; do
             xvfb-run -a drawio -x -f svg --svg-theme light -b 20 -o "${file%.drawio}.svg" "$file"
+            # draw.io は、背景を白に指定しても、透明のまま書き出す。暗い画面でも読めるように、白い地を敷く。
+            sed -i 's|<defs/>|<defs/><rect width="100%" height="100%" fill="#ffffff"/>|' "${file%.drawio}.svg"
+            grep -q '<rect width="100%" height="100%" fill="#ffffff"/>' "${file%.drawio}.svg"
           done
           ls -la docs
       - name: 変わっていれば、コミットする
