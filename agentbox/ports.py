@@ -121,11 +121,11 @@ class Completion:
     seqs: tuple[int, ...]
     answer: str
     is_error: bool = False
-    usage: tuple[tuple[str, int], ...] = ()  # Claude Code が報告した使用量。項目の名前と値
+    usage: tuple[tuple[str, int], ...] = ()  # エージェントが報告した使用量。項目の名前と値
 
 
 class Runner(Protocol):
-    """Claude Code を動かす部分。"""
+    """エージェント (Claude Code や Codex) を動かす部分。"""
 
     def submit(self, instruction: Instruction, recovered: bool) -> None: ...
     def poll(self) -> Sequence[Completion]: ...

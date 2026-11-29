@@ -5,7 +5,7 @@
 ## 必要なもの
 
 - **AWS アカウント**：エージェント専用のものを勧めます。EC2 は x86_64 を使います。
-- **Claude のサブスクリプション**：`claude setup-token` で、トークンを発行します。
+- **エージェントの認証情報**：動かすエージェント（Claude Code か Codex）のトークン。それぞれの提供元の手順で、自分で発行します。
 - **GitHub のリポジトリ**：このリポジトリの複製。マシンイメージを、GitHub Actions で作ります。
 - **手元の道具**：AWS CLI v2、[OpenTofu](https://opentofu.org/)、`gh`、`jq`、Python 3.11 以上。[Nix](https://nixos.org/) があれば、`nix develop` でまとめて入ります。
 
@@ -26,6 +26,16 @@ read -rs TOKEN
 aws ssm put-parameter --name /agentbox/anthropic-token --type SecureString --value "$TOKEN"
 unset TOKEN
 ```
+
+Codex を使う場合は、Codex のアクセストークンを別の名前で登録します。Claude だけを使うなら、登録しなくて構いません。
+
+```sh
+read -rs TOKEN
+aws ssm put-parameter --name /agentbox/codex-token --type SecureString --value "$TOKEN"
+unset TOKEN
+```
+
+アクセストークンは、発行した本人の利用として扱われます。1本を複数人で共有しないでください。期限が来たら、[発行し直して入れ替えます](operations.md#codex-のアクセストークンを入れ替える)。
 
 ### 2. いまの状態を確かめる
 
@@ -48,6 +58,8 @@ AWS_PROFILE=<名前> bash verify/aws/image.sh <owner>/<repo> --apply
 ```sh
 AWS_PROFILE=<名前> bash verify/aws/infra.sh --apply
 ```
+
+Agent Box は、既定では Claude Code を動かします。Codex を動かすには、`infra/` の変数 `box_runner` を `codex` にします。どちらを動かすかは土台ごとに決まり、セッションごとには選べません。
 
 ### 5. 指示を入れる
 

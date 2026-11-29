@@ -7,15 +7,11 @@
 - `mitmdump`（mitmproxy に含まれるコマンド。通信を復号して書き換えるプロキシ）
 - `claude`（Claude Code）
 - `python3`
-- Claude のサブスクリプション
+- Claude Code のトークン（提供元の手順で発行したもの）
 
 ## 手順
 
-1. 普段使っているシェルで、長期トークンを発行します。ブラウザーで承認すると、端末にトークンが表示されます。
-
-   ```bash
-   claude setup-token
-   ```
+1. 提供元の手順で、Claude Code のトークンを発行します。
 
 2. トークンを環境変数に設定します。次のコマンドは入力した文字を画面に表示せず、シェルの履歴にも残しません。実行後にトークンを貼り付けて Enter を押します。
 
@@ -49,9 +45,22 @@
 | ファイル | 役割 |
 |---|---|
 | `verify.sh` | プロキシと Claude Code を起動し、結果を表示します |
+| `verify-codex.sh` | プロキシと Codex を起動し、結果を表示します |
 | `../../proxy/agentbox_proxy.py` | mitmproxy に読み込ませる処理。宛先の制限、認証情報の差し替え、記録を行います |
 | `../../proxy/rules.example.json` | 許可する宛先と、差し替えの規則 |
 | `summarize.py` | 記録ファイルを要約し、成立したかを判定します |
+
+## Codex で確かめる
+
+`verify-codex.sh` は、同じことを Codex で確かめます。`codex` が要ります。アクセストークンは、提供元の管理画面で発行し、`AGENTBOX_REAL_CODEX_TOKEN` に設定します。
+
+```bash
+read -rs AGENTBOX_REAL_CODEX_TOKEN && export AGENTBOX_REAL_CODEX_TOKEN
+bash verify-codex.sh
+unset AGENTBOX_REAL_CODEX_TOKEN
+```
+
+「リクエスト」の一覧で、`auth.openai.com` と `chatgpt.com` の行が `authorization=placeholder` かつ「差し替えあり」になっていることを確認します。「拒否」の行は、規則にない宛先（利用状況の送信など）です。`AGENTBOX_PARALLEL=2` を付けると、2つの Codex を同時に動かします。
 
 ## 規則を変える
 

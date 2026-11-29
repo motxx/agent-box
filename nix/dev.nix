@@ -1,5 +1,9 @@
 # 手元と CI で使う、単体テストと開発用のシェル。
-{ pkgs, claudeCode }:
+{
+  pkgs,
+  claudeCode,
+  codexCli,
+}:
 
 let
   inherit (pkgs) lib;
@@ -45,6 +49,7 @@ in
     packages = [
       python
       claudeCode
+      codexCli
       pkgs.awscli2
       pkgs.opentofu
       pkgs.jq

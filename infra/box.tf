@@ -95,6 +95,7 @@ resource "aws_launch_template" "box" {
     queue_prefix = local.session_queue_prefix
     outbox_url   = aws_sqs_queue.outbox.url
     idle_seconds = var.box_idle_seconds
+    runner       = var.box_runner
   }))
 
   metadata_options {

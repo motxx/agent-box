@@ -457,6 +457,45 @@ class ProxyTest(unittest.TestCase):
             self.assertEqual(flow.request.headers.get("authorization"), headers.get("authorization"))
             self.assertEqual(flow.metadata["agentbox"]["injected"], [])
 
+    def test_token_is_added_only_to_the_listed_paths(self):
+        addon = agentbox_proxy.AgentBoxProxy()
+        addon.apply_rules({
+            "mode": "enforce",
+            "destinations": [{
+                "host": "chatgpt.com", "signer": "bearer", "header": "authorization",
+                "prefix": "Bearer ", "placeholder": PLACEHOLDER, "secret_env": "TEST_REAL_TOKEN",
+                "paths": ["/backend-api/codex/", "/whoami"],
+            }],
+        })
+        addon.log_path = self.log.name
+        self.addon = addon
+        headers = {"authorization": f"Bearer {PLACEHOLDER}"}
+        with mock.patch.dict(os.environ, {"TEST_REAL_TOKEN": REAL_TOKEN}):
+            for path in ("/backend-api/codex/responses?x=1", "/whoami"):
+                flow = self.run_request(request_flow("chatgpt.com", path=path, headers=headers))
+                self.assertEqual(flow.request.headers["authorization"], f"Bearer {REAL_TOKEN}")
+            for path in (
+                "/backend-api/conversations",
+                "/backend-api/codex",
+                "/whoami/more",
+                "/backend-api/codex/../me",
+                "/backend-api/codex/%2e%2e/me",
+                "/backend-api/codex//me",
+                "/backend-api/codex/a;x=1",
+                "/backend-api/codex/a%20b",
+                "/backend-api/codex/a#b",
+                "/backend-api/codex/a\\b",
+                "/backend-api/codex/./me",
+                "/backend-api/codex/..",
+            ):
+                flow = self.run_request(request_flow("chatgpt.com", path=path, headers=headers))
+                self.assert_refused(flow, contains="not added to this path")
+                self.assertNotIn(REAL_TOKEN, str(flow.request.headers))
+            other = self.run_request(request_flow(
+                "chatgpt.com", path="/backend-api/conversations",
+                headers={"authorization": "Bearer something-else"}))
+            self.assertIsNone(other.response)
+
     def test_unreadable_real_token_fails_closed(self):
         boto3.client("ssm", region_name=REGION).delete_parameter(Name="/agentbox/anthropic-token")
         flow = self.run_request(request_flow(
@@ -541,6 +580,14 @@ class ProxyTest(unittest.TestCase):
         missing = self.run_request(request_flow(
             "api.anthropic.com", headers={"authorization": f"Bearer {PLACEHOLDER}"}))
         self.assert_refused(missing, status=502, contains="not configured")
+
+    def test_paths_of_a_bearer_rule_must_be_a_list_of_paths(self):
+        for paths in ([], "/x", ["x"]):
+            with self.assertRaises(agentbox_proxy.RulesError):
+                agentbox_proxy.AgentBoxProxy().apply_rules({"destinations": [{
+                    "host": "chatgpt.com", "signer": "bearer", "header": "authorization",
+                    "placeholder": PLACEHOLDER, "secret_env": "TEST_REAL_TOKEN", "paths": paths,
+                }]})
 
     def test_mistakes_in_the_rules_are_errors(self):
         broken = [

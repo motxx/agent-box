@@ -10,10 +10,12 @@ EC2 の起動時の情報 (user data) は、次の形の JSON です。
     "proxy_url": "http://10.0.0.10:8080",
     "queue_prefix": "agentbox-s",
     "outbox_url": "https://sqs.../agentbox-outbox.fifo",
-    "idle_seconds": 900
+    "idle_seconds": 900,
+    "runner": "codex"
   }
 
-idle_seconds は省けます。省くと、中継の既定の値を使います。
+idle_seconds と runner は省けます。省くと、中継の既定の値を使います。runner は、動かす
+エージェント ("claude" か "codex") です。
 
 環境変数:
   AGENTBOX_RUN_DIR     出力先 (既定 /run/agentbox)
@@ -31,6 +33,10 @@ from pathlib import Path
 from .aws import TAG_SESSION, imds, queue_name
 
 PLACEHOLDER = "agent-box-placeholder"
+# Codex は、"at-" で始まる値だけをアクセストークンとして扱う。
+CODEX_PLACEHOLDER = "at-" + PLACEHOLDER
+
+RUNNERS = ("claude", "codex")
 
 # プロキシが、自分の証明書を配る場所。プロキシの中だけで通じる、仮のホスト名。
 PROXY_CA_URL = "http://ca.agentbox.internal/ca.pem"
@@ -69,6 +75,7 @@ def render_env(config: dict, session: str, run_dir: str) -> dict[str, str]:
         "AWS_CONFIG_FILE": f"{run_dir}/aws-config",
         # 仮の値。プロキシが、本物の値に差し替える。AWS への要求は、プロキシが署名し直す。
         "CLAUDE_CODE_OAUTH_TOKEN": PLACEHOLDER,
+        "CODEX_ACCESS_TOKEN": CODEX_PLACEHOLDER,
         "AWS_ACCESS_KEY_ID": PLACEHOLDER,
         "AWS_SECRET_ACCESS_KEY": PLACEHOLDER,
         "DISABLE_AUTOUPDATER": "1",
@@ -78,6 +85,10 @@ def render_env(config: dict, session: str, run_dir: str) -> dict[str, str]:
     }
     if "idle_seconds" in config:
         env["AGENTBOX_IDLE_SECONDS"] = str(int(config["idle_seconds"]))
+    if "runner" in config:
+        if config["runner"] not in RUNNERS:
+            raise ValueError(f"unknown runner: {config['runner']!r}")
+        env["AGENTBOX_RUNNER"] = config["runner"]
     return env
 
 

@@ -1,6 +1,6 @@
 """Agent Box の中で動く、エージェント側の中継の起動部分。
 
-中継は管理者の権限で動き、Claude Code は権限を持たない利用者で動きます。
+中継は管理者の権限で動き、Claude Code や Codex は権限を持たない利用者で動きます。
 エージェントが、記録簿と眠る判定を書き換えられないようにするためです。
 
 環境変数 (box_setup.py が作るファイルから読み込まれる):
@@ -10,12 +10,13 @@
 
 環境変数 (NixOS の設定で決まる):
   AGENTBOX_STATE_DIR       記録簿を置く場所 (既定 /var/lib/agentbox)
-  AGENTBOX_AGENT_HOME      Claude Code を動かす利用者のホーム (既定 /home/agent)
+  AGENTBOX_AGENT_HOME      エージェントを動かす利用者のホーム (既定 /home/agent)
+  AGENTBOX_RUNNER          動かすエージェント。"claude" か "codex" (既定 claude)
   AGENTBOX_CLAUDE_COMMAND  Claude Code を起動するコマンド。JSON の配列 (既定 ["claude"])
+  AGENTBOX_CODEX_COMMAND   Codex を起動するコマンド。JSON の配列 (既定 ["codex"])
   AGENTBOX_IDLE_SECONDS    眠るまでの待機時間 (既定 900)
 """
 
-import json
 import os
 import sys
 import time
@@ -25,8 +26,8 @@ import boto3
 
 from .agent import Agent
 from .aws import Ec2Self, SqsInstructionReceiver, SqsOutbox, imds
-from .claude_runner import ClaudeRunner
 from .journal import FileJournal
+from .runners import make_runner
 
 
 class _Clock:
@@ -37,7 +38,6 @@ class _Clock:
 def main() -> int:
     state_dir = Path(os.environ.get("AGENTBOX_STATE_DIR", "/var/lib/agentbox"))
     agent_home = Path(os.environ.get("AGENTBOX_AGENT_HOME", "/home/agent"))
-    command = json.loads(os.environ.get("AGENTBOX_CLAUDE_COMMAND", '["claude"]'))
     idle_seconds = float(os.environ.get("AGENTBOX_IDLE_SECONDS", "900"))
     session = os.environ["AGENTBOX_SESSION"]
 
@@ -46,13 +46,7 @@ def main() -> int:
     queue_url = sqs.get_queue_url(QueueName=os.environ["AGENTBOX_QUEUE_NAME"])["QueueUrl"]
     this_instance = Ec2Self(ec2, imds("meta-data/instance-id"))
 
-    runner = ClaudeRunner(
-        session,
-        workspace=agent_home / "workspace",
-        config_dir=agent_home / ".claude",
-        command=command,
-        env={**os.environ, "HOME": str(agent_home)},
-    )
+    runner = make_runner(os.environ, session, agent_home, state_dir)
     agent = Agent(
         receiver=SqsInstructionReceiver(sqs, queue_url),
         journal=FileJournal(state_dir / "journal.jsonl"),

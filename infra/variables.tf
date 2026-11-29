@@ -25,6 +25,23 @@ variable "token_parameter_name" {
   default     = "/agentbox/anthropic-token"
 }
 
+variable "codex_token_parameter_name" {
+  description = "Codex のアクセストークンを置く Parameter Store の名前。値は OpenTofu の外で、手動で登録する。Codex を使わないなら、登録しなくてよい"
+  type        = string
+  default     = "/agentbox/codex-token"
+}
+
+variable "box_runner" {
+  description = "Agent Box で動かすエージェント。claude か codex"
+  type        = string
+  default     = "claude"
+
+  validation {
+    condition     = contains(["claude", "codex"], var.box_runner)
+    error_message = "box_runner は claude か codex。"
+  }
+}
+
 variable "vpc_cidr" {
   description = "ネットワークのアドレスの範囲"
   type        = string

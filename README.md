@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/IaC-OpenTofu-844fba.svg" alt="OpenTofu">
   <img src="https://img.shields.io/badge/OS-NixOS-5277c3.svg" alt="NixOS">
   <img src="https://img.shields.io/badge/model%20checked-TLA%2B-blue.svg" alt="TLA+ でモデル検査">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="ライセンス: MIT"></a>
 </p>
 
 <p align="center">
@@ -18,6 +19,7 @@
   <a href="#使い方">使い方</a> •
   <a href="#文書">文書</a> •
   <a href="#状況">状況</a> •
+  <a href="#免責">免責</a> •
   <a href="#クレジット">クレジット</a> •
   <a href="#関連">関連</a> •
   <a href="#ライセンス">ライセンス</a>
@@ -33,7 +35,7 @@
 ## 主な特徴
 
 * 認証情報を持たせない
-  - エージェントが持つのは、仮の値だけです。本物の値は、プロキシが通信の途中で付けます。Anthropic のトークンも、AWS の認証情報も同じです。
+  - エージェントが持つのは、仮の値だけです。本物の値は、プロキシが通信の途中で付けます。エージェントのトークンも、AWS の認証情報も同じです。
 * 通信先を絞る
   - エージェントの区画には、外への経路がありません。プロキシが、規則にある宛先だけを通します。
 * 権限を絞る
@@ -44,19 +46,19 @@
   - 待機時間が過ぎると、エージェント自身が EC2 を停止します。指示が届くと、管理の処理が起こします。
 * いつでも再開できる
   - 会話とファイルは、ディスクに残ります。停止をまたいで、続きから再開します。
-* サブスクリプションで動く
-  - Claude のサブスクリプションのトークンを使います。従量課金の API キーは使いません。
+* エージェントを選べる
+  - 動かすコーディングエージェントは、Claude Code か Codex です。認証情報は、それぞれの提供元で自分で発行したものを登録します。
 * 検査した状態管理
   - 指示の受け渡しと、起動と停止の規則を、モデル検査（TLA+）で確かめています。
 * 確認なしで作業させられる
-  - 隔離した環境の中なので、Claude Code は、確認を求めずにコマンドを実行します。障害の調査のように、外から届いたログや文書を読ませる作業に向きます。
+  - 隔離した環境の中なので、エージェントは、確認を求めずにコマンドを実行します。障害の調査のように、外から届いたログや文書を読ませる作業に向きます。
 
 ## 使い方
 
-エージェント専用の AWS アカウント、Claude のサブスクリプション、このリポジトリの複製が要ります。手元には、[AWS CLI v2](https://aws.amazon.com/cli/)、[OpenTofu](https://opentofu.org/)、[gh](https://cli.github.com/)、`jq`、Python 3.11 以上を用意します。[Nix](https://nixos.org/) があれば、`nix develop` でまとめて入ります。
+エージェント専用の AWS アカウント、動かすエージェントの認証情報、このリポジトリの複製が要ります。手元には、[AWS CLI v2](https://aws.amazon.com/cli/)、[OpenTofu](https://opentofu.org/)、[gh](https://cli.github.com/)、`jq`、Python 3.11 以上を用意します。[Nix](https://nixos.org/) があれば、`nix develop` でまとめて入ります。
 
 ```bash
-# 本物のトークンを、Parameter Store に登録する（入力した文字は表示されない）
+# エージェントの本物のトークンを、Parameter Store に登録する（入力した文字は表示されない）
 $ read -rs TOKEN
 $ aws ssm put-parameter --name /agentbox/anthropic-token --type SecureString --value "$TOKEN"
 $ unset TOKEN
@@ -72,7 +74,7 @@ $ AWS_PROFILE=<名前> bash verify/aws/session.sh new "Reply with exactly: OK"
 $ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before?"
 ```
 
-> **Note**
+> [!NOTE]
 > どのスクリプトも、`--apply` を付けないと、作るものを表示するだけです。先に表示を読んでから、適用してください。隔離の確かめ方と、ほかのアカウントのロールの使い方を含む手順の全体は、[docs/getting-started.md](docs/getting-started.md) にあります。
 
 ## 文書
@@ -96,11 +98,16 @@ $ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before
 
 費用の概算は、常設のプロキシが月に約26ドル（東京リージョン）で、ほかは Agent Box が動いた時間とディスクの分です。内訳は [docs/operations.md](docs/operations.md) にあります。
 
+## 免責
+
+Agent Box は、Anthropic と OpenAI のどちらとも関係のない、非公式のソフトウェアです。Claude Code と Codex を、それぞれの認証情報で動かします。使う前に、Anthropic と OpenAI の利用規約と利用ポリシーの最新の内容を自分で確認し、自分の使い方がそれに沿っていることを確かめてください。規約に沿って使う責任は、利用者にあります。
+
 ## クレジット
 
 次のソフトウェアを使っています。
 
 - [Claude Code](https://claude.com/claude-code)
+- [Codex](https://github.com/openai/codex)
 - [mitmproxy](https://mitmproxy.org/)
 - [NixOS](https://nixos.org/)
 - [OpenTofu](https://opentofu.org/)
@@ -113,4 +120,8 @@ $ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before
 
 ## ライセンス
 
-ライセンスのファイルは、まだ置いていません。
+[MIT](LICENSE)
+
+---
+
+> GitHub [@motxx](https://github.com/motxx)

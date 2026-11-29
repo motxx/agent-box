@@ -25,6 +25,9 @@ OpenTofu で、土台を作ります。セッションごとのEC2は、管理�
    unset TOKEN
    ```
 
+   Codex を使う場合は、Codex のアクセストークンを `/agentbox/codex-token` に同じように登録し、
+   変数 `box_runner` を `codex` にします。
+
 2. GitHub Actions が AWS に入るためのロールを作ります。最初の1回だけ行います。
 
    ```sh

@@ -4,7 +4,7 @@
 #
 # 事前に必要なもの: mitmdump (mitmproxy)、claude (Claude Code)、python3
 # 使い方:
-#   export AGENTBOX_REAL_TOKEN='<claude setup-token で発行したトークン>'
+#   export AGENTBOX_REAL_TOKEN='<発行したトークン>'
 #   ./verify.sh
 #
 # 本物のトークンはプロキシ (mitmdump) だけに渡します。Claude Code は環境変数を
