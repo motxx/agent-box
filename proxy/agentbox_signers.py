@@ -14,6 +14,7 @@ SIGNERS に登録します。
 
 import asyncio
 import os
+import re
 import threading
 
 from mitmproxy import http
@@ -36,14 +37,13 @@ def _uses(rules: dict, signer: str) -> list[dict]:
     return [d for d in rules["destinations"] if d.get("signer") == signer]
 
 
-# 宛先のサーバーが、別のパスとして読み直すかもしれない書き方。一覧と照らす前に断る。
-_AMBIGUOUS = ("/../", "/./", "//", "%2e", "%2f", "%5c", "\\")
+# 宛先のサーバーが別のパスとして読み直す余地のない書き方だけを、一覧と照らす。
+_PLAIN_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)+/?")
 
 
 def _path_listed(path: str, listed: list[str]) -> bool:
     path = path.split("?", 1)[0]
-    lowered = path.lower()
-    if any(part in lowered for part in _AMBIGUOUS) or lowered.endswith(("/..", "/.")):
+    if not _PLAIN_PATH.fullmatch(path) or {".", ".."} & set(path.split("/")):
         return False
     return any(
         path.startswith(entry) if entry.endswith("/") else path == entry for entry in listed

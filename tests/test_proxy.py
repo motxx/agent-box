@@ -481,6 +481,12 @@ class ProxyTest(unittest.TestCase):
                 "/backend-api/codex/../me",
                 "/backend-api/codex/%2e%2e/me",
                 "/backend-api/codex//me",
+                "/backend-api/codex/a;x=1",
+                "/backend-api/codex/a%20b",
+                "/backend-api/codex/a#b",
+                "/backend-api/codex/a\\b",
+                "/backend-api/codex/./me",
+                "/backend-api/codex/..",
             ):
                 flow = self.run_request(request_flow("chatgpt.com", path=path, headers=headers))
                 self.assert_refused(flow, contains="not added to this path")
