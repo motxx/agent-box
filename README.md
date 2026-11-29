@@ -1,456 +1,110 @@
-> [!IMPORTANT]
-> 開発の途中です。本番での利用を想定した品質には、まだ達していません。確かめたことと、まだ確かめていないことは、[状況](#状況) にあります。使う前に、自分の環境の安全上の要件に照らして確認してください。
+<h1 align="center">
+  <br>
+  Agent Box
+  <br>
+</h1>
 
-# Agent Box
+<h4 align="center">エージェントを自由に動かすための、権限を絞った隔離環境。<a href="https://opentofu.org/" target="_blank">OpenTofu</a> と <a href="https://nixos.org/" target="_blank">NixOS</a> で、自分の AWS アカウントに置きます。</h4>
 
-エージェントを自由に動かすための、権限を絞った隔離環境。自分の AWS アカウントに置きます。
+<p align="center">
+  <img src="https://img.shields.io/badge/status-開発の途中-orange.svg" alt="状況: 開発の途中">
+  <img src="https://img.shields.io/badge/IaC-OpenTofu-844fba.svg" alt="OpenTofu">
+  <img src="https://img.shields.io/badge/OS-NixOS-5277c3.svg" alt="NixOS">
+  <img src="https://img.shields.io/badge/model%20checked-TLA%2B-blue.svg" alt="TLA+ でモデル検査">
+</p>
 
-[これは何か](#これは何か) · [仕組み](#仕組み) · [構成](#構成) · [はじめかた](#はじめかた) · [隔離の仕組み](#隔離の仕組み) · [費用](#費用) · [状況](#状況)
-
----
-
-## これは何か
-
-Claude Code を、手元の端末ではなく、隔離した EC2 の中で動かす仕組みです。OpenTofu と NixOS で作ります。指示を入れると起動し、使わないときは自分で停止します。次の指示で、会話とファイルを残したまま再開します。
-
-手元の端末でエージェントを動かすと、エージェントは、利用者と同じ認証情報を持ち、どこへでも通信できます。外部のデータに書かれた指示にエージェントが従ってしまうと、認証情報や内部の情報を持ち出される恐れがあります。Agent Box は、その被害を抑えます。
-
-- **認証情報を持たせない**：エージェントが持つのは、仮の値だけです。本物の値は、プロキシが通信の途中で付けます。Anthropic のトークンも、AWS の認証情報も同じです。
-- **通信先を絞る**：エージェントの区画には、外への経路がありません。プロキシが、規則にある宛先だけを通します。
-- **権限を絞る**：AWS の操作は、プロキシが引き受けたロールでできることに限ります。セッションごとに、届く範囲を分けます。
-- **使わないときは止まる**：待機時間が過ぎると、エージェント自身が EC2 を停止します。指示が届くと、管理の処理が起こします。
-- **いつでも再開できる**：会話とファイルは、ディスクに残ります。停止をまたいで、続きから再開します。
-- **サブスクリプションで動く**：Claude のサブスクリプションのトークンを使います。従量課金の API キーは使いません。
-- **検査した状態管理**：指示の受け渡しと、起動と停止の規則を、モデル検査（TLA+）で確かめています。
-
-## 何に使えるか
-
-- **開発環境での実装**：リポジトリを渡して、実装やテストを任せる。
-- **本番環境の障害調査**：読み取りだけのロールで、ログやメトリクスを調べさせる。ロールは、別のアカウントに置ける。
-- **信頼できない入力を扱う作業**：外部の文書やウェブの内容を読ませても、持ち出せるものを限る。
-- **人の端末から切り離した実行**：指示は待ち行列で受け取る。端末を閉じても、作業は続く。
-
-## 手元の端末で動かす場合との違い
-
-| 観点 | 手元の端末 | Agent Box | 理由 |
-|---|---|---|---|
-| エージェントが持つ認証情報 | 利用者と同じもの | 仮の値だけ | 持っていないものは、持ち出せない |
-| 通信できる宛先 | どこへでも | 規則にある宛先だけ | 持ち出しの経路を限る |
-| AWS の権限 | 利用者の権限 | セッションごとに絞ったロール | 誤操作と悪用の範囲を限る |
-| コマンドの実行 | 利用者の確認を挟むことが多い | 確認なしで実行する | 隔離した環境の中なので、自由に動かせる |
-| 動かす場所 | 利用者の端末 | 専用の EC2 | 端末の中のファイルに届かない |
-| 応答の速さ | すぐ | 停止からの復帰に数分かかる | 使わない間の費用を抑えるため |
-
-**Agent Box が向いているのは**、エージェントに確認なしで作業させたいとき、本番環境のような権限の重い場所を調べさせたいとき、人が見ていない間に動かしたいときです。
-
-## 仕組み
-
-**指示の流れ**：利用者が指示を入れると、管理の処理が通し番号を付けて、セッションの待ち行列に入れます。Agent Box が停止していれば、起こします。
-
-```
-利用者 → 管理の受信箱 → 管理 → セッションの待ち行列 → Agent Box → 答えの待ち行列 → 利用者
-```
-
-**通信の流れ**：Agent Box から出る通信は、プロキシへの1本だけです。指示の受け取りも、答えの書き出しも、AWS の操作も、すべてプロキシを通ります。
-
-```
-Agent Box（仮の値） → プロキシ（本物の値を付ける） → Anthropic API、AWS の API
-                                └→ 規則にない宛先は、403 で拒否
-```
-
-**起動と停止**：眠るのは Agent Box 自身で、起こすのは管理と見回りです。見回りは、1分ごとに、起こす必要があるかを管理に確かめさせます。
-
-### プロキシの宛先ごとの扱い
-
-宛先と扱いは、プロキシの規則に書きます。規則は、`infra/` がプロキシの起動時の情報として渡します。規則を変えても、イメージは作り直しません。
-
-| 扱い | 動作 | いまの宛先 |
-|---|---|---|
-| 差し替え (`bearer`) | 復号し、仮の値が入ったリクエストだけ本物の値に置き換える | Anthropic API |
-| 署名の付け直し (`aws`) | 復号し、付いてきた署名を捨てて、プロキシが引き受けたロールの認証情報で署名し直す | 同じリージョンの SQS と EC2 の API。設定したロールが使うサービスの API |
-| 拒否 | 接続の開始時に 403 を返す | 規則にないすべての宛先 |
-
-## 構成
+<p align="center">
+  <a href="#主な特徴">主な特徴</a> •
+  <a href="#使い方">使い方</a> •
+  <a href="#文書">文書</a> •
+  <a href="#状況">状況</a> •
+  <a href="#クレジット">クレジット</a> •
+  <a href="#関連">関連</a> •
+  <a href="#ライセンス">ライセンス</a>
+</p>
 
 ![Agent Box の構成。Agent Box の通信はすべてプロキシを通り、プロキシがロールを引き受けて、待ち行列と EC2 の API に署名し直して届ける](docs/agent-box-architecture.svg)
 
-| 番号 | 流れ |
-|---|---|
-| 1 | 利用者が、管理の受信箱に指示を入れる。受信箱は、セッションごとに順番を保つ |
-| 2 | 管理が、受信箱の件を1件ずつ処理する。失敗したら、同じ件を最初からやり直す |
-| 3 | 指示に通し番号を付けて、セッションの待ち行列に入れる。その後に、最後に送った番号を記録する |
-| 4 | 受け取られていない指示があるか、やりかけの作業があれば、Agent Box を作成または起動する |
-| 5 | Agent Box から出る通信は、すべてプロキシを通る。Agent Box が持つのは、仮の認証情報だけ |
-| 6 | プロキシが、送り元の Agent Box を EC2 の API に問い合わせて特定し、Agent Box 用のロールを引き受ける。権限は、そのセッションに絞る |
-| 7 | プロキシが、署名を付け直して届ける。指示の受け取り、答えの書き出し、状態の報告、停止が、この経路を通る |
-| 8 | Anthropic API へは、Parameter Store から読んだ本物のトークンに差し替えて送る。規則にない宛先は、拒否する |
-| 9 | 利用者が、答えの待ち行列から答えを受け取る |
-| 10 | 待機時間が過ぎ、待ち行列が空で、やりかけがなければ、Agent Box が自分を停止する |
+## 主な特徴
 
-図の元のファイルは [docs/agent-box-architecture.drawio](docs/agent-box-architecture.drawio) です。[draw.io](https://app.diagrams.net/) で編集できます。編集して push すると、GitHub Actions が画像を作り直します。
+* 認証情報を持たせない
+  - エージェントが持つのは、仮の値だけです。本物の値は、プロキシが通信の途中で付けます。Anthropic のトークンも、AWS の認証情報も同じです。
+* 通信先を絞る
+  - エージェントの区画には、外への経路がありません。プロキシが、規則にある宛先だけを通します。
+* 権限を絞る
+  - AWS の操作は、プロキシが引き受けたロールでできることに限ります。セッションごとに、届く範囲を分けます。
+* ほかのアカウントのロールを使える
+  - 開発環境や本番環境のアカウントに置いたロールを、AWS CLI のプロファイルで選びます（`aws --profile prod ...`）。本番環境には、読み取りだけのロールを置けます。
+* 使わないときは止まる
+  - 待機時間が過ぎると、エージェント自身が EC2 を停止します。指示が届くと、管理の処理が起こします。
+* いつでも再開できる
+  - 会話とファイルは、ディスクに残ります。停止をまたいで、続きから再開します。
+* サブスクリプションで動く
+  - Claude のサブスクリプションのトークンを使います。従量課金の API キーは使いません。
+* 検査した状態管理
+  - 指示の受け渡しと、起動と停止の規則を、モデル検査（TLA+）で確かめています。
+* 確認なしで作業させられる
+  - 隔離した環境の中なので、Claude Code は、確認を求めずにコマンドを実行します。開発環境での実装、本番環境の障害調査、信頼できない入力を扱う作業に向きます。
 
-| 部品 | 役割 | AWS の部品 | 寿命 |
-|---|---|---|---|
-| 管理の受信箱 | 指示を、セッションごとに順番を保って渡す | SQS (FIFO) | 常設 |
-| 管理 | 指示に通し番号を付けて送り、必要なら Agent Box を作成、起動する | Lambda | 常設 |
-| 見回り | 起こし忘れを防ぐ | Lambda（1分ごと） | 常設 |
-| 管理の記録 | セッションごとの、最後に送った番号 | DynamoDB | 常設 |
-| プロキシ | 宛先の制限、認証情報の付け足し、記録 | EC2 (NixOS)、固定のアドレス | 常設 |
-| 本物のトークン | Anthropic のトークンを保管する。手動で登録する | Parameter Store | 常設 |
-| 指示の待ち行列 | 指示を Agent Box に渡す | SQS (FIFO) | セッションごと |
-| Agent Box | Claude Code を動かす | EC2 (NixOS)。ロールは付けない | セッションごと。使わない間は停止 |
-| 答えの待ち行列 | 答えを利用者に戻す | SQS (FIFO) | 常設 |
+## 使い方
 
-## 必要なもの
+エージェント専用の AWS アカウント、Claude のサブスクリプション、このリポジトリの複製が要ります。手元には、[AWS CLI v2](https://aws.amazon.com/cli/)、[OpenTofu](https://opentofu.org/)（または [Nix](https://nixos.org/)）、[gh](https://cli.github.com/)、`jq`、Python 3.11 以上を用意します。
 
-- **AWS アカウント**：エージェント専用のものを勧めます。EC2 は x86_64 を使います。
-- **Claude のサブスクリプション**：`claude setup-token` で、トークンを発行します。
-- **GitHub のリポジトリ**：このリポジトリの複製。マシンイメージを、GitHub Actions で作ります。
-- **手元の道具**：AWS CLI v2、[OpenTofu](https://opentofu.org/)（または Nix）、`gh`、`jq`、Python 3.11 以上。
+```bash
+# 本物のトークンを、Parameter Store に登録する（入力した文字は表示されない）
+$ read -rs TOKEN
+$ aws ssm put-parameter --name /agentbox/anthropic-token --type SecureString --value "$TOKEN"
+$ unset TOKEN
 
-```sh
-aws sts get-caller-identity   # 使うアカウントに入れていることを確かめる
+# マシンイメージを作る（GitHub Actions で、30分ほど）
+$ AWS_PROFILE=<名前> bash verify/aws/image.sh <owner>/<repo> --apply
+
+# 土台を作る（ここから、プロキシの費用がかかり始める）
+$ AWS_PROFILE=<名前> bash verify/aws/infra.sh --apply
+
+# 指示を入れる
+$ AWS_PROFILE=<名前> bash verify/aws/session.sh new "Reply with exactly: OK"
+$ AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before?"
 ```
 
-## はじめかた
-
-`verify/aws/` のスクリプトで、順に進めます。どのスクリプトも、`--apply` を付けないと、作るものを表示するだけです。結果は `verify/aws/out/` に残ります（Git の管理の外）。一つずつ手で進める手順は、[infra/README.md](infra/README.md) にあります。
-
-### 1. 本物のトークンを登録する
-
-OpenTofu には渡しません。次のコマンドは、入力した文字を画面に表示しません。
-
-```sh
-read -rs TOKEN
-aws ssm put-parameter --name /agentbox/anthropic-token --type SecureString --value "$TOKEN"
-unset TOKEN
-```
-
-### 2. いまの状態を確かめる
-
-```sh
-AWS_PROFILE=<名前> bash verify/aws/preflight.sh
-```
-
-### 3. マシンイメージを作る
-
-GitHub Actions が AWS に入るためのロールを作り、プロキシと Agent Box のイメージを作って取り込みます。30分ほどかかります。
-
-```sh
-AWS_PROFILE=<名前> bash verify/aws/image.sh <owner>/<repo> --apply
-```
-
-### 4. 土台を作る
-
-ネットワーク、プロキシ、待ち行列、管理と見回りを作ります。ここから、プロキシの費用がかかり始めます。
-
-```sh
-AWS_PROFILE=<名前> bash verify/aws/infra.sh --apply
-```
-
-### 5. 指示を入れる
-
-```sh
-AWS_PROFILE=<名前> bash verify/aws/session.sh new "Reply with exactly: OK"
-AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before?"
-AWS_PROFILE=<名前> bash verify/aws/session.sh status
-```
-
-最初の指示では、EC2 の作成と起動を待ちます。答えが届くまで、数分かかります。
-
-### 6. 隔離を確かめる
-
-Agent Box と同じ区画に、確認用の EC2 を1台だけ動かし、禁止されているはずの操作を試します。エージェントには頼みません。エージェントが断ることがあり、結果が判断に左右されるためです。
-
-```sh
-AWS_PROFILE=<名前> bash verify/aws/deny.sh --apply
-```
-
-| 番号 | 確かめること |
-|---|---|
-| 01〜03 | プロキシを通さないと、外にも、AWS の API にも、プロキシのほかのポートにも届かない |
-| 04〜05 | プロキシが、規則にない宛先を拒否する |
-| 06〜07 | EC2 に本物の認証情報がない。受け取る証明書に、秘密の部分が含まれない |
-| 08〜12 | 規則にない AWS のサービス、署名のない要求、宛先と合わない署名を、プロキシが通さない |
-| 13〜20 | ほかの EC2、ほかのセッションの待ち行列、セッションの目印の書き換えは、権限で拒否される |
-| 21〜22 | 自分の状態の報告と、自分の停止はできる |
-
-### 7. ほかのアカウントのロールを使う（任意）
-
-ダミーの開発環境と本番環境を、別のアカウントに作って確かめます。小さなリソースと、Agent Box から使うロールを置きます。
-
-```sh
-AWS_PROFILE=<名前> bash verify/aws/demo.sh --apply     # ダミーの環境とロールを作る
-AWS_PROFILE=<名前> bash verify/aws/infra.sh --apply    # プロキシの規則に反映する
-AWS_PROFILE=<名前> bash verify/aws/cross.sh --apply    # 確かめる
-```
-
-`cross.sh` は、開発環境は読み書きでき、本番環境は読めるが書けず、定型にないロールは使えないことを確かめます。定型を指定してセッションを始めるには、`AGENTBOX_PRESET=readonly` を付けて `session.sh new` を実行します。
-
-## 隔離の仕組み
-
-### 認証情報を持たせない
-
-Agent Box の中には、本物の認証情報を置きません。プロキシが通信を復号し、本物の認証情報を付けて送ります。
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant C as Claude Code<br/>(Agent Box)
-  participant P as プロキシ
-  participant S as Parameter Store
-  participant A as 許可した宛先<br/>(Anthropic API)
-  participant X as 許可していない宛先
-
-  S->>P: 本物のトークン
-  Note over C: 持っているのは仮の値だけ
-
-  C->>P: リクエスト（仮の値）
-  P->>P: 宛先を確認し、仮の値を本物に差し替える
-  P->>A: リクエスト（本物の値）
-  A-->>P: 応答
-  P-->>C: 応答
-
-  C->>P: 許可していない宛先へのリクエスト
-  P--xC: 403 で拒否
-  Note over X: 通信は届かない
-```
-
-プロキシの証明書は、プロキシが起動時に作ります。Agent Box は、起動時に、公開してよい部分だけをプロキシ自身から受け取って信頼します。Agent Box から届く相手は、ネットワークの規則でプロキシだけに限られています。証明書の検証は、無効にしません。
-
-### AWS の権限
-
-Agent Box が持つ AWS の認証情報は、仮の値です。EC2 にも、ロールを付けません。プロキシが、Agent Box 用のロールを引き受けて、署名し直します。
-
-```mermaid
-flowchart LR
-  subgraph agent["エージェント専用のアカウント"]
-    box["Agent Box<br/>仮の認証情報だけ"]
-    proxy["プロキシ<br/>署名を付け直す"]
-    boxrole["Agent Box 用のロール<br/>自分の待ち行列と EC2 だけ"]
-  end
-  box -- 仮の署名 --> proxy
-  proxy -- 引き受ける --> boxrole
-```
-
-- **送り元の特定**：プロキシは、要求の送り元のアドレスから、どの Agent Box かを AWS に問い合わせて求めます。Agent Box が自分で名乗る値は使いません。
-- **セッションごとの権限**：ロールを引き受けるときに、その Agent Box のセッションの待ち行列と、その EC2 だけに届く権限を重ねます。ほかのセッションの待ち行列は、読めません。
-- **書き換えられない目印**：Agent Box が自分の EC2 に付けられる目印は、状態の報告の2つだけです。セッションの目印は、書き換えられません。
-- **通さない要求**：署名のない要求、URL に署名を埋め込んだ要求、署名のサービス名やリージョンが宛先と合わない要求は、通しません。認証情報を取得できないときも、通しません。
-- **暗号化されていない通信**：認証情報を付けるのは、TLS で、決めたポートに向かう要求だけです。
-
-GitHub や外部の SaaS は、まだ通せません。認証情報の付け方は、宛先ごとに選べる部品にしてあります（`proxy/agentbox_signers.py`）。
-
-### ほかのアカウントのロール
-
-開発環境や本番環境のアカウントに置いたロールを、Agent Box から使えます。ロールを引き受けるのは、プロキシです。Agent Box は、ロールの認証情報を受け取りません。
-
-```mermaid
-flowchart LR
-  subgraph agent["エージェント専用のアカウント"]
-    box["Agent Box<br/>aws --profile dev ..."]
-    proxy["プロキシ<br/>定型を確かめ、署名を付け直す"]
-  end
-  subgraph dev["開発環境のアカウント"]
-    devrole["ロール<br/>読み書き"]
-  end
-  subgraph prod["本番環境のアカウント"]
-    prodrole["ロール<br/>読み取りのみ"]
-  end
-  box -- 仮の署名 --> proxy
-  proxy -- 引き受ける --> devrole
-  proxy -- 引き受ける --> prodrole
-```
-
-- **ロールの選び方**：Agent Box の中では、ロールが AWS CLI のプロファイルになります（`aws --profile dev ...`）。プロファイルの中身は、ロールの別名を入れた仮の認証情報です。プロキシが別名を読み、そのロールで署名し直します。
-- **定型**：1つのセッションが使えるロールの組です。セッションを始めるときに指定し、途中では変えません。プロキシは、セッションの EC2 に付いた目印から定型を読みます。Agent Box は、この目印を書き換えられません。定型にないロールは、使えません。
-- **使えるサービス**：CloudWatch Logs、CloudWatch のメトリクス、S3、ECS、ECR の API から、ロールごとに選びます。同じリージョンに限ります。
-- **S3**：ロールごとに、使えるバケットを名前で決めます。ほかのバケットへの要求は、プロキシが通しません。他人のバケットに要求を送ると、拒否されても相手の記録に内容が残るためです。
-- **相手のアカウントに置くロール**：`infra/modules/target-role` で作ります。プロキシのロールだけを信頼し、プロキシの固定のアドレスからの要求だけを受け付けます。認証情報がプロキシの外に出ても、使えません。
-- **できないこと**：コンテナのイメージの取得（`docker pull`）。ECR は、API だけを通します。URL に署名を埋め込む操作（`aws s3 presign` で作った URL の利用）も、通しません。
-
-### Agent Box の中
-
-| 利用者 | 動かすもの | できること |
-|---|---|---|
-| 管理者 | 中継。指示の受け取り、記録簿、眠る判定 | 記録簿の読み書き |
-| 権限のない利用者 `agent` | Claude Code | 作業ディレクトリの中の操作。記録簿は読めない |
-
-Claude Code は、確認を求めずにコマンドを実行します。中継と、眠る判定は、エージェントが書き換えられない場所で動きます。
-
-### プロキシの記録
-
-リクエストごとに、宛先、パス、ヘッダーの名前、応答の状態を記録します。AWS への要求は、セッション、ロール、サービス、操作の名前も記録します。認証情報の値と本文は、記録しません。
-
-## セッションの流れ
-
-```mermaid
-sequenceDiagram
-  autonumber
-  actor U as 利用者
-  participant M as 管理
-  participant Q as 指示の待ち行列
-  participant B as Agent Box
-  participant O as 答えの待ち行列
-
-  U->>M: 指示
-  M->>Q: 番号を付けて送る
-  M->>M: 番号を記録する
-  M->>B: 作成、または起動
-  Q->>B: 指示
-  B->>B: 記録簿に書いてから、待ち行列から消す
-  B->>B: Claude Code が作業する
-  B->>O: 答え
-  O->>U: 答え
-  Note over B: 待機時間が過ぎ、待ち行列が空で、<br/>やりかけがなければ、自分で停止する
-  U->>M: 次の指示
-  M->>B: 起動
-  Note over B: 会話とファイルは、ディスクに残っている
-```
-
-この分担と、指示の受け渡しの規則は、モデル検査で確かめています。規則と結果は、[model/README.md](model/README.md) にあります。
-
-- 受け付けた指示は、失われない。
-- 重複して届いた指示は、2回処理されない。
-- 受け付けた指示は、いずれ処理を終える。
-- いずれ停止し、停止したままになる。
-
-## 設定
-
-`infra/` の変数で変えます。イメージの作り直しは要りません。
-
-| 変数 | 既定 | 内容 |
-|---|---|---|
-| `box_idle_seconds` | 900 | Agent Box が、指示のないまま自分で停止するまでの秒数 |
-| `box_instance_type` | `t3.medium` | Agent Box の EC2 の種類 |
-| `box_volume_gb` | 30 | Agent Box のディスクの大きさ |
-| `proxy_instance_type` | `t3.small` | プロキシの EC2 の種類 |
-| `aws_roles` | なし | Agent Box から使えるロール。別名、ロール、使えるサービス、使える S3 のバケット |
-| `presets` | なし | 定型。名前から、使えるロールの別名の一覧への対応 |
-| `default_preset` | なし | 定型を指定しないセッションに使う定型 |
-| `proxy_extra_destinations` | なし | プロキシの規則に足す宛先。形は `proxy/agentbox_proxy.py` の先頭を参照 |
-| `patrol_enabled` | 有効 | 見回りを定期的に動かすか |
-
-## 費用
-
-概算です。リージョンと使い方で変わります。
-
-- **常設**：プロキシの EC2 と、そのディスク、固定のアドレス。東京リージョンで、月に約26ドル。
-- **セッションごと**：Agent Box が動いている間の EC2 の料金。停止している間は、ディスクの料金だけがかかります（30GB で月に約3ドル）。
-- **そのほか**：待ち行列、関数、データベースは、少ない利用では、ほぼかかりません。VPC エンドポイントと NAT ゲートウェイは、使いません。
-
-セッションを消す仕組みは、まだありません。使い終えたセッションの EC2 は、手で終了してください。残すと、ディスクの料金がたまります。
-
-## 片付け
-
-セッションごとの EC2 と待ち行列は、管理の処理が作ったものです。`tofu destroy` では消えません。先に、`agentbox:session` の目印が付いた EC2 を終了し、名前が `agentbox-s-` で始まる待ち行列を消します。
-
-```sh
-cd infra
-tofu destroy
-```
-
-取り込んだマシンイメージと、そのスナップショット、Parameter Store のトークンは、別に消します。
-
-## テスト
-
-```sh
-python3 -m unittest                                           # 状態管理とプロキシのテスト
-nix build .#checks.x86_64-linux.e2e --print-build-logs        # 仮想マシンでの通しのテスト
-```
-
-状態管理のテストは、`python3`（3.11 以上）だけで動きます。AWS に触る部分とプロキシのテストには、`boto3`、`moto`、`mitmproxy` が要ります。仮想マシンのテストとマシンイメージの作成には、Linux (x86_64) と KVM が要ります。ふだんは GitHub Actions で動かします。
-
-| 確かめること | 方法 | 場所 |
-|---|---|---|
-| 状態管理の規則が、性質を満たす | モデル検査 (TLA+) | `model/` |
-| 実装が、同じ性質を満たす | でたらめな順番と故障のもとで動かすテスト | `tests/` |
-| プロキシが、署名を付け直し、扱えない要求を通さない | プロキシの処理のテストと、プロキシを実際に起動するテスト。AWS は代用品 | `tests/` |
-| プロキシと Agent Box が、組み合わさって動く | 本番と同じ設定を仮想マシンで動かす。Claude Code は本物、AWS と Anthropic の API は代用品 | `nix/tests/` |
-| 本物の Anthropic の API で動く | 手元で動かす検証 | `verify/proxy/`、`verify/session/`、`verify/runner/` |
-| 実際の AWS で動き、隔離が効く | 手元の端末から実行するスクリプト | `verify/aws/` |
-
-上の4つは、GitHub Actions で push のたびに動きます。
-
-### 手元での検証
-
-本物の Anthropic の API を使う検証です。`mitmdump`（mitmproxy）と `claude`（Claude Code）が要ります。
-
-```sh
-claude setup-token                                            # トークンを発行する
-read -rs AGENTBOX_REAL_TOKEN && export AGENTBOX_REAL_TOKEN    # 値を貼って Enter
-bash verify/proxy/verify.sh
-bash verify/session/verify-session.sh
-bash verify/runner/verify-runner.sh
-unset AGENTBOX_REAL_TOKEN
-```
-
-本物のトークンは、プロキシだけに渡します。Claude Code には、仮の値だけを渡します。
+> **Note**
+> どのスクリプトも、`--apply` を付けないと、作るものを表示するだけです。先に表示を読んでから、適用してください。隔離の確かめ方と、ほかのアカウントのロールの使い方を含む手順の全体は、[docs/getting-started.md](docs/getting-started.md) にあります。
 
 ## 文書
 
 | 文書 | 内容 |
 |---|---|
-| [infra/README.md](infra/README.md) | AWS への配置の手順 |
+| [docs/getting-started.md](docs/getting-started.md) | 必要なものと、配置から指示を入れるまでの手順 |
+| [docs/architecture.md](docs/architecture.md) | 指示と通信の流れ、構成図の読み方、部品の一覧、リポジトリの構成 |
+| [docs/isolation.md](docs/isolation.md) | 認証情報、AWS の権限、ほかのアカウントのロール、プロキシの記録 |
+| [docs/operations.md](docs/operations.md) | 設定の変数、費用、片付け |
+| [docs/testing.md](docs/testing.md) | テストと、手元での検証 |
+| [docs/status.md](docs/status.md) | 確かめたこと、まだ確かめていないこと、既知の制限 |
+| [infra/README.md](infra/README.md) | スクリプトを使わずに、手で配置する手順 |
 | [model/README.md](model/README.md) | 状態管理の規則と、モデル検査の結果 |
 | [verify/proxy/README.md](verify/proxy/README.md) | 認証情報の差し替えの検証 |
-| [verify/awssign/README.md](verify/awssign/README.md) | AWS の署名を付け直す方式が成り立つかの検証 |
-| `proxy/agentbox_proxy.py` の先頭 | プロキシの規則の書き方 |
-
-## リポジトリの構成
-
-| 場所 | 内容 |
-|---|---|
-| `agentbox/` | セッションの状態管理。判断の部分は、AWS に直接触らない |
-| `proxy/` | プロキシ。mitmproxy のアドオンと、認証情報の付け方の部品 |
-| `nix/`、`flake.nix` | プロキシと Agent Box の NixOS の設定 |
-| `nix/tests/` | 仮想マシンでの通しのテスト |
-| `infra/` | OpenTofu の設定。`infra/modules/target-role` は、相手のアカウントに置くロール |
-| `scripts/` | マシンイメージを作って AWS に取り込むスクリプト |
-| `model/` | 状態管理のモデル (TLA+) |
-| `tests/` | 状態管理とプロキシのテスト |
-| `verify/` | 手元で動かす検証と、実際の AWS での確認 |
-| `docs/` | 構成図。`.drawio` が元のファイルで、`.svg` は GitHub Actions が書き出す |
+| [verify/awssign/README.md](verify/awssign/README.md) | AWS の署名を付け直す方式の検証 |
 
 ## 状況
 
-| 段階 | 内容 | 状態 |
-|---|---|---|
-| 0 | 本物のトークンでの、差し替えの検証 | 完了 |
-| 1 | 土台と最小構成。入口は手元のコマンド | 完了。実際の AWS で、指示から答えまで、自分での停止、会話を残した再開を確かめた |
-| — | AWS の認証情報を、プロキシで付け直す | 完了。実際の AWS で、動作と隔離を確かめた |
-| — | 別アカウントのロールを使う | 実装済み。実際の AWS での確認が残る |
-| 2 | Slack を入口にする | 未着手 |
-| 3 | GitHub との連携 | 未着手 |
-| 4 | 本番環境の調査 | 未着手 |
-| 5 | アラートを起点にした自動化 | 未着手 |
+開発の途中です。本番での利用を想定した品質には、まだ達していません。使う前に、自分の環境の安全上の要件に照らして確認してください。確かめたことと、まだ確かめていないことは、[docs/status.md](docs/status.md) にあります。
 
-### 確かめたこと
+費用の概算は、常設のプロキシが月に約26ドル（東京リージョン）で、ほかは Agent Box が動いた時間とディスクの分です。内訳は [docs/operations.md](docs/operations.md) にあります。
 
-実際の AWS で、次を確かめています。
+## クレジット
 
-- 指示を入れると答えが届き、使わないと自分で停止し、次の指示で会話を残したまま再開する。この間、Agent Box が持つのは仮の認証情報だけで、AWS への要求はプロキシが署名し直している。
-- Agent Box の区画から、プロキシを通さずに外へ出られない。プロキシは、規則にない宛先を拒否する。
-- EC2 に本物の認証情報がない。STS、Parameter Store、IAM には、プロキシが通さない。
-- ほかの EC2 の操作、ほかのセッションの待ち行列の読み取り、セッションの目印の書き換えは、権限で拒否される。自分の状態の報告と停止はできる。
-- 持ち込んだ別の AWS の認証情報は、使えない。（手元のプロキシでの検証）
+次のソフトウェアを使っています。
 
-隔離の確認は、`verify/aws/deny.sh` の22件です。
+- [Claude Code](https://claude.com/claude-code)
+- [mitmproxy](https://mitmproxy.org/)
+- [NixOS](https://nixos.org/)
+- [OpenTofu](https://opentofu.org/)
+- [TLA+](https://lamport.azurewebsites.net/tla/tla.html)
+- [moto](https://github.com/getmoto/moto)
 
-### まだ確かめていないこと
+## 関連
 
-- 応答を流し続ける形式の AWS の操作と、大きな本文の送信。
-- 別アカウントのロールを使う操作。
-- エージェントが、プロファイルを使い分けて調査できること。
-
-### 既知の制限
-
-- 答えの待ち行列には、どの Agent Box からも書ける。ほかのセッションの答えを装える。
-- 名前解決を経由した持ち出しは、塞いでいない。
-- AWS の通信を、プロキシが復号する。プロキシが破られると、Anthropic のトークンと、プロキシが引き受けられるロールが使われる。
-- セッションを消す仕組みがない。消すときは、管理の記録、待ち行列、EC2 の順に消す。EC2 だけを消すと、見回りが作り直そうとする。
-- Agent Box の中で Nix の配布元を使うための許可は、まだ入れていない。
-- プロキシの記録は、増え続ける。保管の方針は未定。
+[aws-samples/sample-serverless-ai-sandbox](https://github.com/aws-samples/sample-serverless-ai-sandbox) - 小さな仮想マシンでエージェントを隔離する、AWS のサンプル。設計の比較に使いました。
 
 ## ライセンス
 

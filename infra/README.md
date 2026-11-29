@@ -82,13 +82,22 @@ OpenTofu で、土台を作ります。セッションごとのEC2は、管理�
 
    最初の指示では、EC2 の作成と起動を待ちます。答えが届くまで、数分かかります。
 
+7. ほかのアカウントのロールを使う場合は、相手のアカウントで `modules/target-role` を適用します。
+   `proxy_role_arn` と `proxy_public_ip` には、`tofu output` の同じ名前の値を渡します。
+   できたロールを、変数 `aws_roles` と `presets` に書いて、もう一度適用します。
+   書き方の例は `verify/aws/demo/` にあります。定型を指定してセッションを始めるには、
+   `python3 -m agentbox.cli send -p <定型> "指示"` を使います。
+
 ## 片付け
 
 セッションごとのEC2と待ち行列は、管理の関数が作ったものです。`tofu destroy` では消えません。
-先に、`agentbox:session` の目印が付いたEC2を終了し、名前が `agentbox-s-` で始まる待ち行列を消します。
+先に、管理の記録、待ち行列、EC2の順に消します。EC2だけを先に終了すると、見回りが作り直そうとします。
+手順は [docs/operations.md](../docs/operations.md#片付け) にあります。
 
 ## 既知の制限
 
 - 答えの待ち行列には、どの Agent Box からも書けます。
 - 名前解決を経由した持ち出しは、塞いでいません。
 - プロキシの記録 (`/var/lib/agentbox-proxy/flows.jsonl`) は、増え続けます。保管の方針は未定です。
+
+制限の全体は [docs/status.md](../docs/status.md) にあります。

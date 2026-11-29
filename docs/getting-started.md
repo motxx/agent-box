@@ -1,0 +1,91 @@
+# はじめかた
+
+自分の AWS アカウントに Agent Box を置いて、指示を入れるまでの手順です。
+
+## 必要なもの
+
+- **AWS アカウント**：エージェント専用のものを勧めます。EC2 は x86_64 を使います。
+- **Claude のサブスクリプション**：`claude setup-token` で、トークンを発行します。
+- **GitHub のリポジトリ**：このリポジトリの複製。マシンイメージを、GitHub Actions で作ります。
+- **手元の道具**：AWS CLI v2、[OpenTofu](https://opentofu.org/)（または Nix）、`gh`、`jq`、Python 3.11 以上。
+
+```sh
+aws sts get-caller-identity   # 使うアカウントに入れていることを確かめる
+```
+
+## 手順
+
+`verify/aws/` のスクリプトで、順に進めます。どのスクリプトも、`--apply` を付けないと、作るものを表示するだけです。結果は `verify/aws/out/` に残ります（Git の管理の外）。一つずつ手で進める手順は、[infra/README.md](../infra/README.md) にあります。
+
+### 1. 本物のトークンを登録する
+
+OpenTofu には渡しません。次のコマンドは、入力した文字を画面に表示しません。
+
+```sh
+read -rs TOKEN
+aws ssm put-parameter --name /agentbox/anthropic-token --type SecureString --value "$TOKEN"
+unset TOKEN
+```
+
+### 2. いまの状態を確かめる
+
+```sh
+AWS_PROFILE=<名前> bash verify/aws/preflight.sh
+```
+
+### 3. マシンイメージを作る
+
+GitHub Actions が AWS に入るためのロールを作り、プロキシと Agent Box のイメージを作って取り込みます。30分ほどかかります。
+
+```sh
+AWS_PROFILE=<名前> bash verify/aws/image.sh <owner>/<repo> --apply
+```
+
+### 4. 土台を作る
+
+ネットワーク、プロキシ、待ち行列、管理と見回りを作ります。ここから、プロキシの費用がかかり始めます。
+
+```sh
+AWS_PROFILE=<名前> bash verify/aws/infra.sh --apply
+```
+
+### 5. 指示を入れる
+
+```sh
+AWS_PROFILE=<名前> bash verify/aws/session.sh new "Reply with exactly: OK"
+AWS_PROFILE=<名前> bash verify/aws/session.sh say "What did I ask you before?"
+AWS_PROFILE=<名前> bash verify/aws/session.sh status
+```
+
+最初の指示では、EC2 の作成と起動を待ちます。答えが届くまで、数分かかります。
+
+### 6. 隔離を確かめる
+
+Agent Box と同じ区画に、確認用の EC2 を1台だけ動かし、禁止されているはずの操作を試します。エージェントには頼みません。エージェントが断ることがあり、結果が判断に左右されるためです。
+
+```sh
+AWS_PROFILE=<名前> bash verify/aws/deny.sh --apply
+```
+
+| 番号 | 確かめること |
+|---|---|
+| 01〜03 | プロキシを通さないと、外にも、AWS の API にも、プロキシのほかのポートにも届かない |
+| 04〜05 | プロキシが、規則にない宛先を拒否する |
+| 06〜07 | EC2 に本物の認証情報がない。受け取る証明書に、秘密の部分が含まれない |
+| 08〜12 | 規則にない AWS のサービス、署名のない要求、宛先と合わない署名を、プロキシが通さない |
+| 13〜20 | ほかの EC2、ほかのセッションの待ち行列、セッションの目印の書き換えは、権限で拒否される |
+| 21〜22 | 自分の状態の報告と、自分の停止はできる |
+
+### 7. ほかのアカウントのロールを使う（任意）
+
+ダミーの開発環境と本番環境を、別のアカウントに作って確かめます。小さなリソースと、Agent Box から使うロールを置きます。
+
+```sh
+AWS_PROFILE=<名前> bash verify/aws/demo.sh --apply     # ダミーの環境とロールを作る
+AWS_PROFILE=<名前> bash verify/aws/infra.sh --apply    # プロキシの規則に反映する
+AWS_PROFILE=<名前> bash verify/aws/cross.sh --apply    # 確かめる
+```
+
+`cross.sh` は、開発環境は読み書きでき、本番環境は読めるが書けず、定型にないロールは使えないことを確かめます。定型を指定してセッションを始めるには、`AGENTBOX_PRESET=readonly` を付けて `session.sh new` を実行します。
+
+[← README に戻る](../README.md)
