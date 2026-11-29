@@ -9,6 +9,12 @@
       url = "github:sadjow/claude-code-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Codex も同じく、新しい版を公式の配布物から入れる。
+    codex-cli = {
+      url = "github:sadjow/codex-cli-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -16,6 +22,7 @@
       self,
       nixpkgs,
       claude-code,
+      codex-cli,
     }:
     let
       # EC2 は x86_64 を使う。イメージの作成に、仮想マシンを速く動かせるビルド環境が要るため。
@@ -27,6 +34,7 @@
           inherit system;
           specialArgs = {
             claudeCode = claude-code.packages.${system}.claude-code;
+            codexCli = codex-cli.packages.${system}.codex;
           };
           modules = [
             module
@@ -44,6 +52,7 @@
         import ./nix/dev.nix {
           pkgs = nixpkgs.legacyPackages.${devSystem};
           claudeCode = claude-code.packages.${devSystem}.claude-code;
+          codexCli = codex-cli.packages.${devSystem}.codex;
         }
       );
     in
@@ -72,6 +81,7 @@
             import ./nix/tests/e2e.nix {
               inherit pkgs;
               claudeCode = claude-code.packages.${system}.claude-code;
+              codexCli = codex-cli.packages.${system}.codex;
             }
           );
         };

@@ -10,7 +10,11 @@
 #
 # 確かめられないこと: 権限の絞り込み、AWS のネットワークの設定、EC2 の停止と起動、
 # 取り込んだイメージの起動。これらは、実際の AWS で確かめる。
-{ pkgs, claudeCode }:
+{
+  pkgs,
+  claudeCode,
+  codexCli,
+}:
 
 let
   region = "us-east-1";
@@ -149,7 +153,7 @@ in
 {
   name = "agentbox-e2e";
 
-  node.specialArgs = { inherit claudeCode; };
+  node.specialArgs = { inherit claudeCode codexCli; };
 
   nodes = {
     aws =
